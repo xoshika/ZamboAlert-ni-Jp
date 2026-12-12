@@ -1,7 +1,7 @@
 // src/components/StatusDot.js
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { typography } from '../theme/typography';
+import { useScaledTypography } from '../context/FontScaleContext';
 
 type StatusDotProps = {
   color: string;
@@ -10,10 +10,11 @@ type StatusDotProps = {
 };
 
 export default function StatusDot({ color, label, size = 10 }: StatusDotProps) {
+  const type = useScaledTypography();
   return (
     <View style={styles.row}>
       <View style={[styles.dot, { backgroundColor: color, width: size, height: size, borderRadius: size / 2 }]} />
-      {label ? <Text style={typography.meta}>{label}</Text> : null}
+      {label ? <Text style={type.meta}>{label}</Text> : null}
     </View>
   );
 }

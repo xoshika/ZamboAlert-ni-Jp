@@ -4,7 +4,7 @@
 // the backend, so rescuers see and call the right person), password change,
 // and when this phone's sign-in runs out. The session token and IP address
 // are deliberately not shown.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { colors } from '../../theme/colors';
 import { typography, fontFamily } from '../../theme/typography';
+import { FONT_SCALE_OPTIONS, scaleFont, scaleTypography } from '../../theme/fontScale';
+import { useFontScale } from '../../context/FontScaleContext';
 import Header from '../../components/Header';
 import Card from '../../components/Card';
 import { PrimaryButton, SecondaryButton } from '../../components/Button';
@@ -45,7 +47,13 @@ import {
 
 type PhotoState = { hasPhoto: boolean; photoAt: string | null; localUri: string | null };
 
+function useStyles() {
+  const { scale } = useFontScale();
+  return useMemo(() => createStyles(scale), [scale]);
+}
+
 export default function SettingsScreen() {
+  const styles = useStyles();
   const { user, session, logout, applyProfile } = useAuth();
   const [photo, setPhoto] = useState<PhotoState>({ hasPhoto: false, photoAt: null, localUri: null });
   const [offline, setOffline] = useState(false);
@@ -99,13 +107,15 @@ export default function SettingsScreen() {
         {offline ? (
           <View style={styles.offlineNote}>
             <Ionicons name="cloud-offline-outline" size={16} color={colors.textSecondary} />
-            <Text style={[typography.meta, { flex: 1 }]}>
+            <Text style={[styles.meta, { flex: 1 }]}>
               No connection. Showing the details saved on this phone; changes need signal.
             </Text>
           </View>
         ) : null}
 
         <PersonalSection token={session.token} />
+
+        <DisplaySection />
 
         <SecuritySection loginTime={session.loginTime} expiresAt={session.expiresAt} />
 
@@ -118,7 +128,7 @@ export default function SettingsScreen() {
             <Ionicons name="log-out-outline" size={18} color={colors.primary} />
             <Text style={styles.logoutLabel}>Log out</Text>
           </Pressable>
-          <Text style={[typography.meta, styles.version]}>ZamboAlert Citizen · v1.0.0</Text>
+          <Text style={[styles.meta, styles.version]}>ZamboAlert Citizen · v1.0.0</Text>
         </View>
       </ScrollView>
     </View>
@@ -135,6 +145,7 @@ function ProfilePhoto({
   photo: PhotoState;
   setPhoto: React.Dispatch<React.SetStateAction<PhotoState>>;
 }) {
+  const styles = useStyles();
   const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState<null | 'upload' | 'remove'>(null);
@@ -227,7 +238,7 @@ function ProfilePhoto({
       </Pressable>
 
       <Text style={styles.name} numberOfLines={2}>{user.name}</Text>
-      <Text style={typography.meta}>{user.email}</Text>
+      <Text style={styles.meta}>{user.email}</Text>
 
       {menuOpen ? (
         <View style={styles.photoActions}>
@@ -236,12 +247,12 @@ function ProfilePhoto({
           {hasAny ? <PhotoAction icon="trash-outline" label="Remove" danger onPress={remove} /> : null}
         </View>
       ) : !hasAny && !busy ? (
-        <Text style={[typography.meta, styles.photoHint]}>
+        <Text style={[styles.meta, styles.photoHint]}>
           Add a clear photo of your face so rescuers can recognize you.
         </Text>
       ) : null}
 
-      {busy === 'upload' ? <Text style={[typography.meta, styles.photoHint]}>Saving photo…</Text> : null}
+      {busy === 'upload' ? <Text style={[styles.meta, styles.photoHint]}>Saving photo…</Text> : null}
       {error ? <View style={styles.photoError}><ErrorBox message={error} /></View> : null}
     </View>
   );
@@ -258,6 +269,7 @@ function PhotoAction({
   onPress: () => void;
   danger?: boolean;
 }) {
+  const styles = useStyles();
   const tint = danger ? colors.primary : colors.textPrimary;
   return (
     <Pressable
@@ -273,6 +285,7 @@ function PhotoAction({
 
 // ── Personal information ───────────────────────────────────────────────────
 function PersonalSection({ token }: { token: string }) {
+  const styles = useStyles();
   const { user, applyProfile } = useAuth();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ProfileDraft>({ firstName: '', lastName: '', contactNumber: '' });
@@ -374,7 +387,7 @@ function PersonalSection({ token }: { token: string }) {
           {errors.contactNumber ? (
             <FieldError text={errors.contactNumber} />
           ) : (
-            <Text style={[typography.meta, styles.help]}>Rescuers call this number after you send an SOS.</Text>
+            <Text style={[styles.meta, styles.help]}>Rescuers call this number after you send an SOS.</Text>
           )}
 
           {saveError ? <View style={styles.formError}><ErrorBox message={saveError} /></View> : null}
@@ -404,7 +417,7 @@ function PersonalSection({ token }: { token: string }) {
       {savedNote && !editing ? (
         <View style={styles.savedNote}>
           <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-          <Text style={typography.meta}>Saved. Your next SOS will use these details.</Text>
+          <Text style={[styles.meta, styles.savedNoteText]}>Saved. Your next SOS will use these details.</Text>
         </View>
       ) : null}
     </View>
@@ -426,23 +439,71 @@ function InfoRow({
   missing?: boolean;
   last?: boolean;
 }) {
+  const styles = useStyles();
   return (
     <View style={[styles.row, !last && styles.rowDivider]}>
       <Ionicons name={icon} size={19} color={colors.textSecondary} style={styles.rowIcon} />
       <View style={{ flex: 1 }}>
-        <Text style={typography.meta}>{label}</Text>
+        <Text style={styles.meta}>{label}</Text>
         <Text style={[styles.rowValue, missing && { color: colors.warning }]} selectable>
           {value}
         </Text>
-        {note ? <Text style={[typography.meta, styles.rowNote]}>{note}</Text> : null}
+        {note ? <Text style={[styles.meta, styles.rowNote]}>{note}</Text> : null}
       </View>
     </View>
   );
 }
 
 function FieldError({ text }: { text?: string }) {
+  const styles = useStyles();
   if (!text) return null;
   return <Text style={styles.fieldError}>{text}</Text>;
+}
+
+// ── Display ────────────────────────────────────────────────────────────────
+// Text size for the citizen screens. Kept on this phone only; works offline.
+function DisplaySection() {
+  const styles = useStyles();
+  const { option, setOption } = useFontScale();
+  const selected = FONT_SCALE_OPTIONS.find((o) => o.id === option) ?? FONT_SCALE_OPTIONS[1];
+
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Display</Text>
+      <Card>
+        <Text style={styles.rowValue}>Text size</Text>
+        <View style={styles.segments} accessibilityRole="radiogroup">
+          {FONT_SCALE_OPTIONS.map((o) => {
+            const active = o.id === option;
+            return (
+              <Pressable
+                key={o.id}
+                onPress={() => setOption(o.id)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active, checked: active }}
+                accessibilityLabel={`Text size ${o.label}`}
+                style={({ pressed }) => [
+                  styles.segment,
+                  active && styles.segmentActive,
+                  pressed && !active && styles.segmentPressed,
+                ]}
+              >
+                <Text
+                  style={[styles.segmentGlyph, { fontSize: scaleFont(15, o.multiplier) }, active && styles.segmentTextActive]}
+                >
+                  A
+                </Text>
+                <Text style={[styles.segmentLabel, active && styles.segmentTextActive]}>{o.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.preview, { fontSize: scaleFont(typography.body.fontSize, selected.multiplier) }]}>
+          This is how text will look.
+        </Text>
+      </Card>
+    </View>
+  );
 }
 
 // ── Security ───────────────────────────────────────────────────────────────
@@ -456,6 +517,7 @@ function formatWhen(ms: number) {
 }
 
 function SecuritySection({ loginTime, expiresAt }: { loginTime: number; expiresAt: number }) {
+  const styles = useStyles();
   const { changePassword } = useAuth();
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState('');
@@ -514,7 +576,7 @@ function SecuritySection({ loginTime, expiresAt }: { loginTime: number; expiresA
           <Ionicons name="key-outline" size={19} color={colors.textSecondary} style={styles.rowIcon} />
           <View style={{ flex: 1 }}>
             <Text style={styles.rowValue}>Change password</Text>
-            {done ? <Text style={[typography.meta, { color: colors.success }]}>{done}</Text> : null}
+            {done ? <Text style={[styles.meta, { color: colors.success }]}>{done}</Text> : null}
           </View>
           <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.textMuted} />
         </Pressable>
@@ -572,8 +634,8 @@ function SecuritySection({ loginTime, expiresAt }: { loginTime: number; expiresA
           <Ionicons name="phone-portrait-outline" size={19} color={colors.textSecondary} style={styles.rowIcon} />
           <View style={{ flex: 1 }}>
             <Text style={styles.rowValue}>Signed in on this phone</Text>
-            <Text style={typography.meta}>Since {formatWhen(loginTime)}</Text>
-            <Text style={typography.meta}>Sign in again after {formatWhen(expiresAt)}</Text>
+            <Text style={styles.meta}>Since {formatWhen(loginTime)}</Text>
+            <Text style={styles.meta}>Sign in again after {formatWhen(expiresAt)}</Text>
           </View>
         </View>
       </Card>
@@ -581,112 +643,137 @@ function SecuritySection({ loginTime, expiresAt }: { loginTime: number; expiresA
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: 16, paddingBottom: 40, gap: 24 },
+function createStyles(scale: number) {
+  const type = scaleTypography(typography, scale);
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: colors.background },
+    meta: type.meta,
+    content: { padding: 16, paddingBottom: 40, gap: 24 },
 
-  // Profile
-  profile: { alignItems: 'center', paddingTop: 4 },
-  avatarPress: { marginBottom: 12 },
-  avatar: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: colors.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  avatarImage: { width: 96, height: 96, resizeMode: 'cover' },
-  initials: { fontFamily: fontFamily.bold, fontSize: 32, color: colors.primary },
-  avatarBusy: {
-    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
-    backgroundColor: 'rgba(26, 26, 26, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cameraBadge: {
-    position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.primary,
-    borderWidth: 3,
-    borderColor: colors.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  name: { fontFamily: fontFamily.bold, fontSize: 20, color: colors.textPrimary, textAlign: 'center' },
-  photoHint: { marginTop: 10, textAlign: 'center', maxWidth: 280 },
-  photoActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 },
-  photoAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 40,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  photoActionLabel: { fontFamily: fontFamily.semibold, fontSize: 14 },
-  photoError: { alignSelf: 'stretch', marginTop: 12 },
+    // Profile
+    profile: { alignItems: 'center', paddingTop: 4 },
+    avatarPress: { marginBottom: 12 },
+    avatar: {
+      width: 96,
+      height: 96,
+      borderRadius: 48,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    },
+    avatarImage: { width: 96, height: 96, resizeMode: 'cover' },
+    initials: { fontFamily: fontFamily.bold, fontSize: scaleFont(32, scale), color: colors.primary },
+    avatarBusy: {
+      position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
+      backgroundColor: 'rgba(26, 26, 26, 0.45)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cameraBadge: {
+      position: 'absolute',
+      right: -2,
+      bottom: -2,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.primary,
+      borderWidth: 3,
+      borderColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    name: { fontFamily: fontFamily.bold, fontSize: scaleFont(20, scale), color: colors.textPrimary, textAlign: 'center' },
+    photoHint: { marginTop: 10, textAlign: 'center', maxWidth: 280 },
+    photoActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 },
+    photoAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 40,
+      paddingHorizontal: 14,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    photoActionLabel: { fontFamily: fontFamily.semibold, fontSize: scaleFont(14, scale), flexShrink: 1 },
+    photoError: { alignSelf: 'stretch', marginTop: 12 },
 
-  offlineNote: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.inactiveBg,
-  },
+    offlineNote: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      padding: 12,
+      borderRadius: 12,
+      backgroundColor: colors.inactiveBg,
+    },
 
-  // Sections
-  section: { gap: 8 },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { ...typography.h2, paddingHorizontal: 4 },
-  linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 4 },
-  linkLabel: { fontFamily: fontFamily.semibold, fontSize: 14, color: colors.primary },
+    // Sections
+    section: { gap: 8 },
+    sectionHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' },
+    sectionTitle: { ...type.h2, paddingHorizontal: 4 },
+    linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 4 },
+    linkLabel: { fontFamily: fontFamily.semibold, fontSize: scaleFont(14, scale), color: colors.primary },
 
-  listCard: { paddingVertical: 0, paddingHorizontal: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
-  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  rowPressed: { backgroundColor: colors.inactiveBg },
-  rowIcon: { width: 22 },
-  rowValue: { fontFamily: fontFamily.medium, fontSize: 15, color: colors.textPrimary, marginTop: 1 },
-  rowNote: { fontSize: 12, marginTop: 2 },
+    listCard: { paddingVertical: 0, paddingHorizontal: 0 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16 },
+    rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+    rowPressed: { backgroundColor: colors.inactiveBg },
+    rowIcon: { width: 22 },
+    rowValue: { fontFamily: fontFamily.medium, fontSize: scaleFont(15, scale), color: colors.textPrimary, marginTop: 1 },
+    rowNote: { fontSize: scaleFont(12, scale), marginTop: 2 },
 
-  help: { marginTop: -6, marginBottom: 8, paddingHorizontal: 2 },
-  fieldError: {
-    fontFamily: fontFamily.medium,
-    fontSize: 13,
-    color: colors.primary,
-    marginTop: -6,
-    marginBottom: 8,
-    paddingHorizontal: 2,
-  },
-  formError: { marginBottom: 12 },
-  formButtons: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  passwordForm: { padding: 16 },
-  savedNote: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4 },
+    help: { marginTop: -6, marginBottom: 8, paddingHorizontal: 2 },
+    fieldError: {
+      fontFamily: fontFamily.medium,
+      fontSize: scaleFont(13, scale),
+      color: colors.primary,
+      marginTop: -6,
+      marginBottom: 8,
+      paddingHorizontal: 2,
+    },
+    formError: { marginBottom: 12 },
+    formButtons: { flexDirection: 'row', gap: 10, marginTop: 4 },
+    passwordForm: { padding: 16 },
+    savedNote: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4 },
+    savedNoteText: { flexShrink: 1 },
 
-  // Footer
-  footer: { gap: 12, alignItems: 'center' },
-  logout: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    alignSelf: 'stretch',
-    paddingVertical: 15,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  logoutLabel: { fontFamily: fontFamily.semibold, fontSize: 16, color: colors.primary },
-  version: { fontSize: 12 },
-});
+    // Display: text size. Segment "A" and labels use fixed sizes so each option
+    // previews its own size whatever is selected now.
+    segments: { flexDirection: 'row', gap: 8, marginTop: 12 },
+    segment: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: 2,
+      paddingVertical: 10,
+      paddingHorizontal: 4,
+      borderRadius: 10,
+      backgroundColor: colors.inactiveBg,
+    },
+    segmentActive: { backgroundColor: colors.primary },
+    segmentPressed: { backgroundColor: colors.border },
+    segmentGlyph: { fontFamily: fontFamily.semibold, lineHeight: 26, color: colors.textPrimary },
+    segmentLabel: { fontFamily: fontFamily.medium, fontSize: 11, color: colors.textPrimary, textAlign: 'center' },
+    segmentTextActive: { color: colors.textOnPrimary },
+    preview: { ...typography.body, marginTop: 14 },
+
+    // Footer
+    footer: { gap: 12, alignItems: 'center' },
+    logout: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      alignSelf: 'stretch',
+      paddingVertical: 15,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    logoutLabel: { fontFamily: fontFamily.semibold, fontSize: scaleFont(16, scale), color: colors.primary },
+    version: { fontSize: scaleFont(12, scale) },
+  });
+}

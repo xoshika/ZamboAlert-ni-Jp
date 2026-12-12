@@ -9,6 +9,8 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
+import { scaleFont, scaleTypography } from '../../theme/fontScale';
+import { useFontScale } from '../../context/FontScaleContext';
 import Header from '../../components/Header';
 import AlertBanner from '../../components/AlertBanner';
 import Card from '../../components/Card';
@@ -69,6 +71,8 @@ export default function SOSScreen({ navigation }: any) {
     sosPhotoStatus, sosPhotoUri,
   } = useAppState();
   const [pendingDisaster, setPendingDisaster] = React.useState<Disaster | null>(null);
+  const { scale } = useFontScale();
+  const styles = React.useMemo(() => createStyles(scale), [scale]);
 
   const activeDisaster = DISASTERS.find((d) => d.id === disasterType);
 
@@ -159,7 +163,7 @@ export default function SOSScreen({ navigation }: any) {
           <Text style={styles.headingTitle}>
             {sosActive ? 'SOS Beacon Live' : 'What is your emergency?'}
           </Text>
-          <Text style={[typography.meta, styles.headingSub]}>
+          <Text style={styles.headingSub}>
             {sosActive
               ? 'Your beacon is broadcasting. Stay where you are if it\'s safe.'
               : 'Tap once to immediately broadcast your SOS. No confirmation needed.'}
@@ -220,12 +224,12 @@ export default function SOSScreen({ navigation }: any) {
 
         {sosPhotoUri && sosActive && (
           <Card style={styles.proofCard}>
-            <Text style={[typography.eyebrow, { marginBottom: 8 }]}>Photo proof</Text>
+            <Text style={[styles.eyebrow, { marginBottom: 8 }]}>Photo proof</Text>
             <Image source={{ uri: sosPhotoUri }} style={styles.proofImage} />
             {PHOTO_STATUS_TEXT[sosPhotoStatus] ? (
               <Text
                 style={[
-                  typography.meta,
+                  styles.meta,
                   { marginTop: 8 },
                   sosPhotoStatus === 'failed' && { color: colors.primary },
                 ]}
@@ -238,7 +242,7 @@ export default function SOSScreen({ navigation }: any) {
 
         {/* ── Device status ─────────────────────────────────────────────── */}
         <Card style={styles.statusCard}>
-          <Text style={[typography.eyebrow, { marginBottom: 10 }]}>Device status</Text>
+          <Text style={[styles.eyebrow, { marginBottom: 10 }]}>Device status</Text>
           <StatusRow icon="bluetooth"     label="Bluetooth"     value={bluetoothOn ? 'On' : 'Off'} ok={bluetoothOn} />
           <StatusRow icon="navigate"      label="GPS lock"      value={gpsStatusLabel(gpsStatus)} ok={gpsLocked} />
           <StatusRow icon="radio-outline" label="SOS beacon" value={sosActive ? 'Broadcasting' : 'Standby'} ok={sosActive} isLast />
@@ -252,6 +256,8 @@ export default function SOSScreen({ navigation }: any) {
 function DisasterCard({ disaster, active, dimmed, onPress }: DisasterCardProps) {
   const pulseScale = React.useRef(new Animated.Value(1)).current;
   const pulseOpacity = React.useRef(new Animated.Value(0.25)).current;
+  const { scale } = useFontScale();
+  const cardStyles = React.useMemo(() => createCardStyles(scale), [scale]);
 
   React.useEffect(() => {
     if (!active) {
@@ -309,7 +315,13 @@ function DisasterCard({ disaster, active, dimmed, onPress }: DisasterCardProps) 
         style={[cardStyles.icon, { tintColor: active ? '#fff' : disaster.color }]}
         accessibilityIgnoresInvertColors
       />
-      <Text style={[cardStyles.label, active && cardStyles.labelActive]}>
+      {/* One line per word; a word too wide for the card shrinks instead of breaking. */}
+      <Text
+        style={[cardStyles.label, active && cardStyles.labelActive]}
+        numberOfLines={disaster.label.split(' ').length}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}
+      >
         {disaster.label}
       </Text>
 
@@ -323,69 +335,76 @@ function DisasterCard({ disaster, active, dimmed, onPress }: DisasterCardProps) 
 }
 
 const screenWidth = Dimensions.get('window').width;
+const cardWidth = (screenWidth - 32 - 24) / 3; // (screen - horizontal padding - 2 gaps) / 3
 
-const cardStyles = StyleSheet.create({
-  icon: { width: 44, height: 44, resizeMode: 'contain' },
-  card: {
-    width: (screenWidth - 32 - 24) / 3,   // (screen - horizontal padding - 2 gaps) / 3
-    aspectRatio: 1,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    overflow: 'hidden',
-    position: 'relative',
-    paddingHorizontal: 10,
-  },
-  activeElevation: {
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  dimmed: { opacity: 0.3 },
-  pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
-  label: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 15,
-    textAlign: 'center',
-    width: '100%',
-  },
-  labelActive: { color: '#fff' },
-  liveBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  liveBadgeText: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 10,
-    color: '#fff',
-    letterSpacing: 0.8,
-  },
-  pulse: {
-    position: 'absolute',
-    width: '120%',
-    aspectRatio: 1,
-    borderRadius: 999,
-    borderWidth: 2,
-  },
-});
+function createCardStyles(scale: number) {
+  return StyleSheet.create({
+    icon: { width: 44, height: 44, resizeMode: 'contain' },
+    card: {
+      width: cardWidth,
+      // Square by default; grows taller (rather than clipping) with larger text.
+      minHeight: cardWidth,
+      paddingVertical: 4,
+      borderRadius: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+      overflow: 'hidden',
+      position: 'relative',
+      paddingHorizontal: 10,
+    },
+    activeElevation: {
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    dimmed: { opacity: 0.3 },
+    pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
+    label: {
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(15, scale),
+      textAlign: 'center',
+      width: '100%',
+    },
+    labelActive: { color: '#fff' },
+    liveBadge: {
+      position: 'absolute',
+      top: 10,
+      right: 10,
+      backgroundColor: 'rgba(255,255,255,0.25)',
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+    },
+    liveBadgeText: {
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(10, scale),
+      color: '#fff',
+      letterSpacing: 0.8,
+    },
+    pulse: {
+      position: 'absolute',
+      width: '120%',
+      aspectRatio: 1,
+      borderRadius: 999,
+      borderWidth: 2,
+    },
+  });
+}
 
 // ─── Status row ──────────────────────────────────────────────────────────────
 function StatusRow({ icon, label, value, ok, isLast }: StatusRowProps) {
+  const { scale } = useFontScale();
+  const styles = React.useMemo(() => createStyles(scale), [scale]);
   return (
     <View style={[styles.statusRow, !isLast && styles.statusRowBorder]}>
       <View style={styles.statusLeft}>
         <Ionicons name={icon} size={16} color={colors.textSecondary} />
-        <Text style={typography.body}>{label}</Text>
+        <Text style={[styles.body, styles.statusLabel]}>{label}</Text>
       </View>
-      <Text style={[typography.body, {
+      <Text style={[styles.body, {
         color: ok ? colors.success : colors.textMuted,
         fontFamily: 'Inter_600SemiBold',
       }]}>
@@ -396,127 +415,137 @@ function StatusRow({ icon, label, value, ok, isLast }: StatusRowProps) {
 }
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: 16, paddingBottom: 32, gap: 16 },
+function createStyles(scale: number) {
+  const type = scaleTypography(typography, scale);
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: colors.background },
+    meta: type.meta,
+    body: type.body,
+    eyebrow: type.eyebrow,
+    content: { padding: 16, paddingBottom: 32, gap: 16 },
 
-  heading: { gap: 4 },
-  headingTitle: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 20,
-    color: colors.textPrimary,
-  },
-  headingSub: { lineHeight: 19 },
+    heading: { gap: 4 },
+    headingTitle: {
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(20, scale),
+      color: colors.textPrimary,
+    },
+    headingSub: { ...type.meta, lineHeight: scaleFont(19, scale) },
 
-  grid: {
-    gap: 12,
-  },
-  gridRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
+    grid: {
+      gap: 12,
+    },
+    gridRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 12,
+    },
 
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  actionPanel: {
-    gap: 10,
-    backgroundColor: colors.surface,
-    borderRadius: 18,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    width: '100%',
-    maxWidth: 360,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 18,
-    elevation: 10,
-  },
-  actionTitle: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 15,
-    color: colors.textPrimary,
-  },
-  primaryAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
-    width: '100%',
-  },
-  primaryActionText: {
-    color: '#FFFFFF',
-    fontFamily: 'Inter_700Bold',
-    fontSize: 15,
-  },
-  secondaryAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FDECEC',
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#F5C5C5',
-    width: '100%',
-  },
-  secondaryActionText: {
-    color: colors.primary,
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 15,
-  },
-  cancelAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.surface,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    width: '100%',
-  },
-  cancelActionText: {
-    color: colors.textSecondary,
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 14,
-  },
-  proofCard: {
-    gap: 8,
-  },
-  proofImage: {
-    width: '100%',
-    height: Math.min(screenWidth * 0.5, 220),
-    borderRadius: 12,
-    backgroundColor: colors.inactiveBg,
-  },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.45)',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: 20,
+    },
+    actionPanel: {
+      gap: 10,
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+      width: '100%',
+      maxWidth: 360,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.2,
+      shadowRadius: 18,
+      elevation: 10,
+    },
+    actionTitle: {
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(15, scale),
+      color: colors.textPrimary,
+    },
+    primaryAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.primary,
+      paddingVertical: 14,
+      borderRadius: 12,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.25,
+      shadowRadius: 8,
+      elevation: 4,
+      width: '100%',
+    },
+    primaryActionText: {
+      color: '#FFFFFF',
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(15, scale),
+      flexShrink: 1,
+    },
+    secondaryAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: '#FDECEC',
+      paddingVertical: 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: '#F5C5C5',
+      width: '100%',
+    },
+    secondaryActionText: {
+      color: colors.primary,
+      fontFamily: 'Inter_600SemiBold',
+      fontSize: scaleFont(15, scale),
+      flexShrink: 1,
+    },
+    cancelAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.surface,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      width: '100%',
+    },
+    cancelActionText: {
+      color: colors.textSecondary,
+      fontFamily: 'Inter_600SemiBold',
+      fontSize: scaleFont(14, scale),
+      flexShrink: 1,
+    },
+    proofCard: {
+      gap: 8,
+    },
+    proofImage: {
+      width: '100%',
+      height: Math.min(screenWidth * 0.5, 220),
+      borderRadius: 12,
+      backgroundColor: colors.inactiveBg,
+    },
 
-  statusCard: {},
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  statusRowBorder: { borderBottomWidth: 1, borderBottomColor: colors.border },
-  statusLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '65%' },
-});
+    statusCard: {},
+    statusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 10,
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    statusRowBorder: { borderBottomWidth: 1, borderBottomColor: colors.border },
+    statusLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1, maxWidth: '65%' },
+    statusLabel: { flexShrink: 1 },
+  });
+}

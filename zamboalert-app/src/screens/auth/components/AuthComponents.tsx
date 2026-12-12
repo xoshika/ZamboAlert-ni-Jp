@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Keyboard,
   View,
@@ -10,10 +10,36 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import type { TextInputInstance } from 'react-native';
+import type { TextInputInstance, TextStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../../theme/colors';
+import { scaleFont } from '../../../theme/fontScale';
+import { useFontScale } from '../../../context/FontScaleContext';
+
+// InputField and ErrorBox also appear in the citizen Settings screen, so their
+// text follows the citizen text size (scale is 1.0 on the auth screens).
+function scaledText(style: TextStyle, scale: number): TextStyle {
+  return {
+    ...(typeof style.fontSize === 'number' ? { fontSize: scaleFont(style.fontSize, scale) } : null),
+    ...(typeof style.lineHeight === 'number' ? { lineHeight: scaleFont(style.lineHeight, scale) } : null),
+  };
+}
+
+function useScaledFieldText() {
+  const { scale } = useFontScale();
+  return useMemo(
+    () => ({
+      fieldLabel: scaledText(styles.fieldLabel, scale),
+      input: scaledText(styles.input, scale),
+      errorText: scaledText(styles.errorText, scale),
+      pendingTitle: scaledText(styles.pendingTitle, scale),
+      pendingText: scaledText(styles.pendingText, scale),
+      pendingActionText: scaledText(styles.pendingActionText, scale),
+    }),
+    [scale],
+  );
+}
 
 export type InputFieldProps = {
   label?: string;
@@ -68,10 +94,11 @@ export function InputField({
 }: InputFieldProps) {
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
+  const scaled = useScaledFieldText();
 
   return (
     <View style={styles.inputGroup}>
-      {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
+      {label ? <Text style={[styles.fieldLabel, scaled.fieldLabel]}>{label}</Text> : null}
       <Pressable
         onPress={() => inputRef.current?.focus()}
         style={[styles.inputWrap, focused && styles.inputWrapFocused]}
@@ -84,7 +111,7 @@ export function InputField({
         />
         <TextInput
           ref={inputRef}
-          style={styles.input}
+          style={[styles.input, scaled.input]}
           placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
           value={value}
@@ -116,6 +143,7 @@ export function ErrorBox({
   message: string;
   onOpenApprovalModal?: () => void;
 }) {
+  const scaled = useScaledFieldText();
   const isPending =
     message.toLowerCase().includes('pending admin verification') ||
     message.toLowerCase().includes('pending approval');
@@ -127,11 +155,11 @@ export function ErrorBox({
           <Ionicons name="hourglass" size={18} color="#D97706" />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.pendingTitle}>Verification Pending</Text>
-          <Text style={styles.pendingText}>{message}</Text>
+          <Text style={[styles.pendingTitle, scaled.pendingTitle]}>Verification Pending</Text>
+          <Text style={[styles.pendingText, scaled.pendingText]}>{message}</Text>
           {onOpenApprovalModal ? (
             <Pressable onPress={onOpenApprovalModal} style={styles.pendingActionBtn}>
-              <Text style={styles.pendingActionText}>View Approval Status</Text>
+              <Text style={[styles.pendingActionText, scaled.pendingActionText]}>View Approval Status</Text>
               <Ionicons name="chevron-forward" size={13} color="#FFFFFF" />
             </Pressable>
           ) : null}
@@ -143,7 +171,7 @@ export function ErrorBox({
   return (
     <View style={styles.errorBox}>
       <Ionicons name="alert-circle" size={18} color={colors.primary} />
-      <Text style={styles.errorText}>{message}</Text>
+      <Text style={[styles.errorText, scaled.errorText]}>{message}</Text>
     </View>
   );
 }

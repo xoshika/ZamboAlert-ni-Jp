@@ -1,9 +1,11 @@
 // src/screens/StatusScreen.js
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../theme/colors';
 import { typography } from '../../theme/typography';
+import { scaleFont, scaleTypography } from '../../theme/fontScale';
+import { useFontScale } from '../../context/FontScaleContext';
 import Header from '../../components/Header';
 import Card from '../../components/Card';
 import StatusDot from '../../components/StatusDot';
@@ -27,6 +29,8 @@ export default function StatusScreen({ navigation }: any) {
     sosActive, coords, gpsLocked, gpsStatus,
     sosServerStatus, sosRescuerName, dismissSosStatus,
   } = useAppState();
+  const { scale } = useFontScale();
+  const styles = useMemo(() => createStyles(scale), [scale]);
 
   // Re-render every few seconds so the "updated … ago" text keeps counting.
   const [now, setNow] = useState(Date.now());
@@ -57,7 +61,7 @@ export default function StatusScreen({ navigation }: any) {
 
         <Card>
           <View style={styles.cardHeaderRow}>
-            <Text style={typography.h2}>Last known position</Text>
+            <Text style={styles.cardTitle}>Last known position</Text>
             <View style={styles.cachedBadge}>
               <View style={[styles.cachedDot, stale && styles.staleDot]} />
               <Text style={styles.cachedText}>
@@ -68,7 +72,7 @@ export default function StatusScreen({ navigation }: any) {
 
           <View style={styles.coordsBox}>
             <Ionicons name="location-outline" size={18} color={colors.textSecondary} />
-            <Text style={typography.body}>
+            <Text style={styles.coordsText}>
               {coords
                 ? `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`
                 : gpsStatus === 'searching' ? 'No GPS fix yet' : gpsStatusLabel(gpsStatus)}
@@ -76,7 +80,7 @@ export default function StatusScreen({ navigation }: any) {
           </View>
 
           {coords && (
-            <Text style={[typography.meta, styles.fixMeta, stale && styles.fixMetaStale]}>
+            <Text style={[styles.meta, styles.fixMeta, stale && styles.fixMetaStale]}>
               {age !== null ? `Updated ${ageLabel(age)} · ` : ''}
               {accuracy}
               {stale ? ' · position may be outdated' : ''}
@@ -91,10 +95,10 @@ export default function StatusScreen({ navigation }: any) {
         </Card>
 
         <Card>
-          <Text style={[typography.eyebrow, styles.cardLabel]}>Rescuer pod network</Text>
+          <Text style={[styles.eyebrow, styles.cardLabel]}>Rescuer pod network</Text>
           <View style={styles.emptyState}>
             <Ionicons name="radio-outline" size={22} color={colors.textMuted} />
-            <Text style={[typography.meta, styles.emptyText]}>
+            <Text style={[styles.meta, styles.emptyText]}>
               Pod locations and SOS detections are available on the operations dashboard after the gateway receives LoRa telemetry.
             </Text>
           </View>
@@ -104,27 +108,40 @@ export default function StatusScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: 16, gap: 14, paddingBottom: 32 },
-  cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cachedBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cachedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.success },
-  cachedText: { fontFamily: 'Inter_600SemiBold', fontSize: 11, color: colors.textSecondary, letterSpacing: 0.5 },
-  coordsBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.background,
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 12,
-  },
-  staleDot: { backgroundColor: colors.statusUnknown },
-  fixMeta: { marginTop: 8 },
-  fixMetaStale: { color: colors.primary },
-  legendRow: { flexDirection: 'row', gap: 18, marginTop: 14 },
-  cardLabel: { marginBottom: 10 },
-  emptyState: { alignItems: 'center', gap: 8, paddingVertical: 18 },
-  emptyText: { textAlign: 'center', maxWidth: 240 },
-});
+function createStyles(scale: number) {
+  const type = scaleTypography(typography, scale);
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: colors.background },
+    content: { padding: 16, gap: 14, paddingBottom: 32 },
+    meta: type.meta,
+    eyebrow: type.eyebrow,
+    cardTitle: { ...type.h2, flexShrink: 1 },
+    coordsText: { ...type.body, flexShrink: 1 },
+    cardHeaderRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      columnGap: 8,
+    },
+    cachedBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    cachedDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.success },
+    cachedText: { fontFamily: 'Inter_600SemiBold', fontSize: scaleFont(11, scale), color: colors.textSecondary, letterSpacing: 0.5 },
+    coordsBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.background,
+      borderRadius: 10,
+      padding: 12,
+      marginTop: 12,
+    },
+    staleDot: { backgroundColor: colors.statusUnknown },
+    fixMeta: { marginTop: 8 },
+    fixMetaStale: { color: colors.primary },
+    legendRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 18, rowGap: 8, marginTop: 14 },
+    cardLabel: { marginBottom: 10 },
+    emptyState: { alignItems: 'center', gap: 8, paddingVertical: 18 },
+    emptyText: { textAlign: 'center', maxWidth: 240 },
+  });
+}

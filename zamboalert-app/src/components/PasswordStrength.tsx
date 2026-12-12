@@ -1,9 +1,10 @@
 // src/components/PasswordStrength.tsx
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
-import { typography } from '../theme/typography';
+import { scaleFont } from '../theme/fontScale';
+import { useFontScale } from '../context/FontScaleContext';
 import { checkPasswordPolicy } from '../context/AuthContext';
 
 const LABEL_COLORS: Record<string, string> = {
@@ -14,7 +15,13 @@ const LABEL_COLORS: Record<string, string> = {
   Excellent: '#059669',
 };
 
+function useStyles() {
+  const { scale } = useFontScale();
+  return useMemo(() => createStyles(scale), [scale]);
+}
+
 export default function PasswordStrength({ password }: { password: string }) {
+  const styles = useStyles();
   if (!password) return null;
   const { requirements, score, label } = checkPasswordPolicy(password);
   const barColor = LABEL_COLORS[label] || colors.textMuted;
@@ -43,6 +50,7 @@ export default function PasswordStrength({ password }: { password: string }) {
 }
 
 function Req({ met, label }: { met: boolean; label: string }) {
+  const styles = useStyles();
   return (
     <View style={styles.reqRow}>
       <Ionicons
@@ -55,61 +63,66 @@ function Req({ met, label }: { met: boolean; label: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 12,
-    marginBottom: 14,
-  },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  titleWithIcon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  rowLabel: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 11.5,
-    color: colors.textSecondary,
-  },
-  rowValue: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 11.5,
-  },
-  barOuter: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
-    overflow: 'hidden',
-    marginBottom: 10,
-  },
-  barInner: {
-    height: '100%',
-    borderRadius: 2,
-  },
-  checklist: {
-    gap: 4,
-  },
-  reqRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  reqText: {
-    fontFamily: 'Inter_400Regular',
-    fontSize: 11.5,
-    color: '#6B7280',
-  },
-  reqTextMet: {
-    color: '#1F2937',
-    fontFamily: 'Inter_500Medium',
-  },
-});
+function createStyles(scale: number) {
+  return StyleSheet.create({
+    wrap: {
+      backgroundColor: '#F8FAFC',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: '#E2E8F0',
+      padding: 12,
+      marginBottom: 14,
+    },
+    row: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      columnGap: 8,
+      marginBottom: 8,
+    },
+    titleWithIcon: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    rowLabel: {
+      fontFamily: 'Inter_500Medium',
+      fontSize: scaleFont(11.5, scale),
+      color: colors.textSecondary,
+    },
+    rowValue: {
+      fontFamily: 'Inter_700Bold',
+      fontSize: scaleFont(11.5, scale),
+    },
+    barOuter: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: '#E2E8F0',
+      overflow: 'hidden',
+      marginBottom: 10,
+    },
+    barInner: {
+      height: '100%',
+      borderRadius: 2,
+    },
+    checklist: {
+      gap: 4,
+    },
+    reqRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    reqText: {
+      flexShrink: 1,
+      fontFamily: 'Inter_400Regular',
+      fontSize: scaleFont(11.5, scale),
+      color: '#6B7280',
+    },
+    reqTextMet: {
+      color: '#1F2937',
+      fontFamily: 'Inter_500Medium',
+    },
+  });
+}

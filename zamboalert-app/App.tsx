@@ -15,6 +15,7 @@ import {
 import { colors } from './src/theme/colors';
 import { AuthProvider } from './src/context/AuthContext';
 import { AppStateProvider } from './src/context/AppStateContext';
+import { FontScaleProvider } from './src/context/FontScaleContext';
 import RootNavigator from './src/navigation/RootNavigator';
 import BroadcastListener from './src/components/BroadcastListener';
 
@@ -48,16 +49,18 @@ export default function App() {
     <SafeAreaProvider>
       <GestureHandlerRootView style={styles.appShell}>
         <AuthProvider>
-          <AppStateProvider>
-            <StatusBar style="dark" />
-            <BroadcastListener />
-            <View style={styles.appBackground}>
-              <AmbientBackground />
-              <View style={styles.contentLayer}>
-                <RootNavigator />
+          <FontScaleProvider>
+            <AppStateProvider>
+              <StatusBar style="dark" />
+              <BroadcastListener />
+              <View style={styles.appBackground}>
+                <AmbientBackground />
+                <View style={styles.contentLayer}>
+                  <RootNavigator />
+                </View>
               </View>
-            </View>
-          </AppStateProvider>
+            </AppStateProvider>
+          </FontScaleProvider>
         </AuthProvider>
       </GestureHandlerRootView>
     </SafeAreaProvider>

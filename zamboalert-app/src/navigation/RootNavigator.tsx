@@ -7,8 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors } from '../theme/colors';
-import { typography } from '../theme/typography';
+import { scaleFont } from '../theme/fontScale';
 import { useAuth } from '../context/AuthContext';
+import { useFontScale, useScaledTypography } from '../context/FontScaleContext';
 
 import WelcomeScreen  from '../screens/auth/WelcomeScreen';
 import LoginScreen    from '../screens/auth/LoginScreen';
@@ -34,12 +35,16 @@ const TAB_ICONS: Record<string, { active: keyof typeof Ionicons.glyphMap; inacti
 
 function CitizenTabs() {
   const insets = useSafeAreaInsets();
+  const { scale } = useFontScale();
+  const type = useScaledTypography();
+  // Extra bar height for labels above the default size (0 at Default/Small).
+  const labelGrowth = Math.max(0, scaleFont(14, scale) - 14);
   return (
     <Tab.Navigator
       id="citizen-tabs"
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarStyle: [styles.tabBar, { height: 64 + insets.bottom, paddingBottom: 8 + insets.bottom }],
+        tabBarStyle: [styles.tabBar, { height: 64 + labelGrowth + insets.bottom, paddingBottom: 8 + insets.bottom }],
         tabBarIcon: ({ focused }) => {
           const icons = TAB_ICONS[route.name];
           return (
@@ -53,7 +58,7 @@ function CitizenTabs() {
           );
         },
         tabBarLabel: ({ focused }) => (
-          <Text style={[typography.tabLabel, { color: focused ? colors.primary : colors.textMuted }]}>
+          <Text style={[type.tabLabel, { color: focused ? colors.primary : colors.textMuted }]}>
             {route.name}
           </Text>
         ),

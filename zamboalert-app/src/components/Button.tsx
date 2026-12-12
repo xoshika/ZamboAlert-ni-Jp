@@ -1,8 +1,15 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, Text, StyleSheet, View, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors } from '../theme/colors';
+import { scaleFont } from '../theme/fontScale';
+import { useFontScale } from '../context/FontScaleContext';
+
+function useStyles() {
+  const { scale } = useFontScale();
+  return useMemo(() => createStyles(scale), [scale]);
+}
 
 type PrimaryButtonProps = {
   label: string;
@@ -26,6 +33,7 @@ type SOSButtonProps = {
 };
 
 export function PrimaryButton({ label, icon, onPress, disabled, fullWidth = true, loading = false }: PrimaryButtonProps) {
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -50,6 +58,7 @@ export function PrimaryButton({ label, icon, onPress, disabled, fullWidth = true
 }
 
 export function SecondaryButton({ label, icon, onPress, fullWidth = false }: SecondaryButtonProps) {
+  const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
@@ -66,6 +75,7 @@ export function SecondaryButton({ label, icon, onPress, fullWidth = false }: Sec
 }
 
 export function SOSButton({ active, onPress }: SOSButtonProps) {
+  const styles = useStyles();
   function handlePress() {
     Haptics.notificationAsync(
       active ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success
@@ -82,46 +92,52 @@ export function SOSButton({ active, onPress }: SOSButtonProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  primary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
-    paddingVertical: 16,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-  },
-  primaryLabel: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontFamily: 'Inter_600SemiBold',
-  },
-  disabled: { opacity: 0.5 },
-  secondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.inactiveBg,
-    paddingVertical: 16,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-  },
-  secondaryLabel: {
-    color: '#1A1A1A',
-    fontSize: 16,
-    fontFamily: 'Inter_600SemiBold',
-  },
-  fullWidth: { width: '100%' },
-  sos: {
-    width: 200, height: 200, borderRadius: 100,
-    backgroundColor: colors.primary,
-    alignItems: 'center', justifyContent: 'center',
-    alignSelf: 'center',
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3, shadowRadius: 16, elevation: 6,
-  },
-  sosActive: { backgroundColor: colors.primaryDark },
-  sosLabel: { color: '#FFFFFF', fontFamily: 'Inter_700Bold', fontSize: 14, letterSpacing: 0.5 },
-});
+function createStyles(scale: number) {
+  return StyleSheet.create({
+    primary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primary,
+      paddingVertical: 16,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+    },
+    primaryLabel: {
+      color: '#FFFFFF',
+      fontSize: scaleFont(16, scale),
+      fontFamily: 'Inter_600SemiBold',
+      flexShrink: 1,
+      textAlign: 'center',
+    },
+    disabled: { opacity: 0.5 },
+    secondary: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.inactiveBg,
+      paddingVertical: 16,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+    },
+    secondaryLabel: {
+      color: '#1A1A1A',
+      fontSize: scaleFont(16, scale),
+      fontFamily: 'Inter_600SemiBold',
+      flexShrink: 1,
+      textAlign: 'center',
+    },
+    fullWidth: { width: '100%' },
+    sos: {
+      width: 200, height: 200, borderRadius: 100,
+      backgroundColor: colors.primary,
+      alignItems: 'center', justifyContent: 'center',
+      alignSelf: 'center',
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.3, shadowRadius: 16, elevation: 6,
+    },
+    sosActive: { backgroundColor: colors.primaryDark },
+    sosLabel: { color: '#FFFFFF', fontFamily: 'Inter_700Bold', fontSize: scaleFont(14, scale), letterSpacing: 0.5 },
+  });
+}

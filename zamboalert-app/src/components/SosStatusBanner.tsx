@@ -7,6 +7,8 @@ import { AccessibilityInfo, Platform, View, Text, StyleSheet, Pressable } from '
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
+import { scaleFont, scaleTypography } from '../theme/fontScale';
+import { useFontScale } from '../context/FontScaleContext';
 import type { SosServerStatus } from '../context/AppStateContext';
 
 type SosStatusBannerProps = {
@@ -80,6 +82,8 @@ function bannerContent(status: SosServerStatus, rescuerName: string | null): Ban
 export default function SosStatusBanner({
   status, rescuerName, onDismiss, announce = true,
 }: SosStatusBannerProps) {
+  const { scale } = useFontScale();
+  const styles = React.useMemo(() => createStyles(scale), [scale]);
   const content = status ? bannerContent(status, rescuerName) : null;
   const announcement = content ? `${content.title}. ${content.detail}` : '';
 
@@ -119,25 +123,28 @@ export default function SosStatusBanner({
   );
 }
 
-const styles = StyleSheet.create({
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderRadius: 16,
-    borderLeftWidth: 4,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-  },
-  textBlock: { flex: 1, gap: 2 },
-  title: { ...typography.h2, color: colors.textPrimary },
-  detail: { ...typography.body, color: colors.textPrimary },
-  dismiss: { paddingVertical: 6, paddingHorizontal: 4 },
-  dismissPressed: { opacity: 0.6 },
-  dismissText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 14,
-    color: colors.textPrimary,
-    textDecorationLine: 'underline',
-  },
-});
+function createStyles(scale: number) {
+  const type = scaleTypography(typography, scale);
+  return StyleSheet.create({
+    banner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      borderRadius: 16,
+      borderLeftWidth: 4,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+    },
+    textBlock: { flex: 1, gap: 2 },
+    title: { ...type.h2, color: colors.textPrimary },
+    detail: { ...type.body, color: colors.textPrimary },
+    dismiss: { paddingVertical: 6, paddingHorizontal: 4 },
+    dismissPressed: { opacity: 0.6 },
+    dismissText: {
+      fontFamily: 'Inter_600SemiBold',
+      fontSize: scaleFont(14, scale),
+      color: colors.textPrimary,
+      textDecorationLine: 'underline',
+    },
+  });
+}
