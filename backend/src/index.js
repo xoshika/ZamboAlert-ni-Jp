@@ -1934,6 +1934,19 @@ app.get('/api/rescuers/me/session', requireRescuer, (req, res) => {
   res.json({ active: true });
 });
 
+// ── Rescuer profile (app Settings) ───────────────────────────────────────────
+// Same requests, rules and answers as /api/citizens/me* (shared handlers in
+// the "Mobile profile" section). PUT /me also writes the name and number to
+// the rescuer's `rescuers` row, which the dashboard shows. Declared before the
+// /api/rescuers/:id routes so "me" is never taken as an id.
+app.get('/api/rescuers/me', requireRescuer, (req, res) => sendMobileProfile(res, req.mobileUser.userId));
+app.put('/api/rescuers/me', requireRescuer, (req, res) =>
+  saveMobileProfile(req, res, req.mobileUser.userId, { syncRescuerRow: true }));
+app.put('/api/rescuers/me/photo', requireRescuer, (req, res) => saveMobileProfilePhoto(req, res, req.mobileUser.userId));
+app.delete('/api/rescuers/me/photo', requireRescuer, (req, res) => deleteMobileProfilePhoto(res, req.mobileUser.userId));
+app.get('/api/rescuers/me/photo', requireRescuer, (req, res) => sendMobileProfilePhoto(res, req.mobileUser.userId));
+app.post('/api/rescuers/me/password', requireRescuer, (req, res) => changeMobilePassword(req, res, req.mobileUser.userId));
+
 /** Optional number field: undefined/null → null; else must be a finite number in [min, max] (or [min, max) when maxExclusive). Returns { ok, value }. */
 function optionalNumber(v, min, max, maxExclusive = false) {
   if (v === undefined || v === null) return { ok: true, value: null };
@@ -2729,9 +2742,12 @@ app.post('/api/officials/me/password', requireOfficial, async (req, res) => {
   }
 });
 
-// ── Citizen profile (app Settings) ───────────────────────────────────────────
-// The signed-in citizen reads and edits their own name and contact number,
-// sets a profile photo, and changes their password. Email is read-only.
+// ── Mobile profile (citizen and rescuer app Settings) ────────────────────────
+// The signed-in citizen or rescuer reads and edits their own name and contact
+// number, sets a profile photo, and changes their password. Email is
+// read-only. The handlers below are shared by /api/citizens/me* (here) and
+// /api/rescuers/me* (declared before the /api/rescuers/:id routes); both key
+// everything by users.id.
 const CITIZEN_NAME_MAX = 60;
 const PROFILE_PHOTO_MAX_BYTES = 3 * 1024 * 1024;
 
@@ -2756,16 +2772,23 @@ async function citizenProfile(userId) {
   };
 }
 
-app.get('/api/citizens/me', requireCitizen, async (req, res) => {
+/** GET …/me */
+async function sendMobileProfile(res, userId) {
   try {
-    res.json(await citizenProfile(req.citizenAccount.id));
+    res.json(await citizenProfile(userId));
   } catch (err) {
     res.status(500).json({ message: 'Failed to load profile.' });
   }
-});
+}
 
-// Body { firstName, lastName, contactNumber }; all required.
-app.put('/api/citizens/me', requireCitizen, async (req, res) => {
+/**
+ * PUT …/me — body { firstName, lastName, contactNumber }; all required and
+ * checked before anything is written. With syncRescuerRow the matching
+ * `rescuers` row (same email; the dashboard reads names/phones from it) gets
+ * the same name and number; if that write fails the users row is put back,
+ * so the two tables never disagree.
+ */
+async function saveMobileProfile(req, res, userId, { syncRescuerRow = false } = {}) {
   const body = req.body || {};
   const bad = message => res.status(400).json({ message });
   const names = {};
@@ -2779,19 +2802,36 @@ app.put('/api/citizens/me', requireCitizen, async (req, res) => {
   const phone = cleanPhMobile(body.contactNumber);
   if (!phone) return bad('Enter a mobile number like 09171234567 or +639171234567.');
   try {
-    const id = req.citizenAccount.id;
+    const id = userId;
+    let previous = null;
+    if (syncRescuerRow) {
+      previous = await dbGet('SELECT email, first_name, last_name, contact_number, phone_number FROM users WHERE id=?', [id]);
+      if (!previous) return res.status(404).json({ message: 'Account not found.' });
+    }
     await dbRun('UPDATE users SET first_name=?, last_name=?, contact_number=?, phone_number=? WHERE id=?',
       [names.firstName, names.lastName, phone, phone, id]);
+    if (syncRescuerRow) {
+      try {
+        await dbRun('UPDATE rescuers SET first_name=?, last_name=?, phone_number=? WHERE LOWER(TRIM(email))=LOWER(TRIM(?))',
+          [names.firstName, names.lastName, phone, previous.email || '']);
+      } catch (err) {
+        await dbRun('UPDATE users SET first_name=?, last_name=?, contact_number=?, phone_number=? WHERE id=?',
+          [previous.first_name, previous.last_name, previous.contact_number, previous.phone_number, id]).catch(() => {});
+        throw err;
+      }
+    }
     const user = await dbGet('SELECT * FROM users WHERE id=?', [id]);
     res.json({ ...(await citizenProfile(id)), user: buildPublicUser(user) });
   } catch (err) {
     res.status(500).json({ message: 'Failed to save profile.' });
   }
-});
+}
 
-// Body { photo: base64 or data URL }. Replaces any earlier photo. The type
-// comes from the magic bytes, as for SOS photos.
-app.put('/api/citizens/me/photo', requireCitizen, async (req, res) => {
+/**
+ * PUT …/me/photo — body { photo: base64 or data URL }. Replaces any earlier
+ * photo. The type comes from the magic bytes, as for SOS photos.
+ */
+async function saveMobileProfilePhoto(req, res, userId) {
   const data = decodeSosPhoto((req.body || {}).photo);
   if (!data) return res.status(400).json({ message: 'Photo must be a base64-encoded image.' });
   if (data.length > PROFILE_PHOTO_MAX_BYTES) return res.status(413).json({ message: 'Photo is too large.' });
@@ -2802,26 +2842,28 @@ app.put('/api/citizens/me/photo', requireCitizen, async (req, res) => {
     await dbRun(
       `INSERT INTO profile_photos (user_id, mime, data, created_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET mime=excluded.mime, data=excluded.data, created_at=excluded.created_at`,
-      [req.citizenAccount.id, mime, data, at]
+      [userId, mime, data, at]
     );
     res.json({ hasPhoto: true, photoAt: at });
   } catch (err) {
     res.status(500).json({ message: 'Could not save the photo.' });
   }
-});
+}
 
-app.delete('/api/citizens/me/photo', requireCitizen, async (req, res) => {
+/** DELETE …/me/photo */
+async function deleteMobileProfilePhoto(res, userId) {
   try {
-    await dbRun('DELETE FROM profile_photos WHERE user_id=?', [req.citizenAccount.id]);
+    await dbRun('DELETE FROM profile_photos WHERE user_id=?', [userId]);
     res.json({ hasPhoto: false, photoAt: null });
   } catch (err) {
     res.status(500).json({ message: 'Could not remove the photo.' });
   }
-});
+}
 
-app.get('/api/citizens/me/photo', requireCitizen, async (req, res) => {
+/** GET …/me/photo — the image bytes, or 404. */
+async function sendMobileProfilePhoto(res, userId) {
   try {
-    const photo = await dbGet('SELECT mime, data FROM profile_photos WHERE user_id=?', [req.citizenAccount.id]);
+    const photo = await dbGet('SELECT mime, data FROM profile_photos WHERE user_id=?', [userId]);
     if (!photo) return res.status(404).json({ message: 'No profile photo.' });
     res.set({
       'Content-Type': photo.mime,
@@ -2832,11 +2874,14 @@ app.get('/api/citizens/me/photo', requireCitizen, async (req, res) => {
   } catch (err) {
     res.status(500).json({ message: 'Database error.' });
   }
-});
+}
 
-// Same rules as the official's password change: the current password is
-// checked (wrong guesses count toward the login lockout), both hashes written.
-app.post('/api/citizens/me/password', requireCitizen, async (req, res) => {
+/**
+ * POST …/me/password — same rules as the official's password change: the
+ * current password is checked (wrong guesses count toward the login lockout),
+ * both hashes written.
+ */
+async function changeMobilePassword(req, res, userId) {
   const { currentPassword, newPassword } = req.body || {};
   const bad = message => res.status(400).json({ message });
   if (typeof currentPassword !== 'string' || !currentPassword ||
@@ -2849,7 +2894,7 @@ app.post('/api/citizens/me/password', requireCitizen, async (req, res) => {
   if (newPassword === currentPassword) return bad('New password must be different from the current one.');
 
   try {
-    const user = await dbGet('SELECT * FROM users WHERE id=?', [req.citizenAccount.id]);
+    const user = await dbGet('SELECT * FROM users WHERE id=?', [userId]);
     if (!user) return res.status(404).json({ message: 'Account not found.' });
     if (user.lockout_until && Number(user.lockout_until) > Date.now()) {
       return res.status(429).json({ message: lockoutMessage(user.lockout_until) });
@@ -2867,7 +2912,14 @@ app.post('/api/citizens/me/password', requireCitizen, async (req, res) => {
   } catch (err) {
     res.status(500).json({ message: 'Failed to change password.' });
   }
-});
+}
+
+app.get('/api/citizens/me', requireCitizen, (req, res) => sendMobileProfile(res, req.citizenAccount.id));
+app.put('/api/citizens/me', requireCitizen, (req, res) => saveMobileProfile(req, res, req.citizenAccount.id));
+app.put('/api/citizens/me/photo', requireCitizen, (req, res) => saveMobileProfilePhoto(req, res, req.citizenAccount.id));
+app.delete('/api/citizens/me/photo', requireCitizen, (req, res) => deleteMobileProfilePhoto(res, req.citizenAccount.id));
+app.get('/api/citizens/me/photo', requireCitizen, (req, res) => sendMobileProfilePhoto(res, req.citizenAccount.id));
+app.post('/api/citizens/me/password', requireCitizen, (req, res) => changeMobilePassword(req, res, req.citizenAccount.id));
 
 app.get('/api/officials', requireOfficial, async (req, res) => {
   try {
