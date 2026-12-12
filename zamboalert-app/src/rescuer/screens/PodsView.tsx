@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, TouchableOpacity, ActivityIndicator, TextInput, Alert, StyleSheet, Platform } from 'react-native';
 import { AlertTriangle, MapPin, Route } from 'lucide-react-native';
 import { Mono, PulsingDot } from '../components/SharedUI';
 import { styles } from '../theme/styles';
@@ -7,6 +7,8 @@ import { CitizenSosReport } from '../services/telemetry';
 import { Assignment, AssignmentStatus } from '../services/assignment';
 import { AssignmentAction } from '../utils/hooks';
 import { describeSosBeacon } from '../../services/sosBeacon';
+import { normalizePodId, type MyPodLink } from '../services/podOwnership';
+import type { MyPodResult } from '../services/rescuerPod';
 
 export interface PodNode {
   id: string;
@@ -23,10 +25,20 @@ export interface PodNode {
   /** Every SOS phone the pod names (it takes turns); empty on older pod firmware. */
   callers?: Array<{ name: string; disasterType: string | null }>;
   gatewayId?: string;
+  /** The rescuer's own registered pod. */
+  isMine?: boolean;
+  /** Name of the rescuer this pod is registered to, or null. */
+  ownerName?: string | null;
 }
 
 interface PodsViewProps {
   nodes: PodNode[];
+  /** The rescuer's registered pod and how it is heard right now. */
+  myPod?: { podId: string | null; loaded: boolean; link: MyPodLink };
+  /** Full ID of the pod this phone is connected to over Bluetooth, or null. */
+  connectedPodId?: string | null;
+  onRegisterPod?: (podId: string) => Promise<MyPodResult>;
+  onRemovePod?: () => Promise<MyPodResult>;
   citizenSosList?: CitizenSosReport[];
   onSelectSos?: (id: string) => void;
   assignment?: Assignment | null;
@@ -172,8 +184,265 @@ function AssignmentCard({
   );
 }
 
+const POD_LINK_TEXT: Record<MyPodLink, { label: string; color: string }> = {
+  gateway: { label: 'Live via gateway', color: '#22c55e' },
+  bluetooth: { label: 'Connected by Bluetooth', color: '#2563eb' },
+  none: { label: 'Not seen yet — turn the pod on', color: '#9ca3af' },
+};
+
+function MyPodCard({
+  podId,
+  loaded,
+  link,
+  connectedPodId,
+  onRegister,
+  onRemove,
+}: {
+  podId: string | null;
+  loaded: boolean;
+  link: MyPodLink;
+  connectedPodId: string | null;
+  onRegister?: (podId: string) => Promise<MyPodResult>;
+  onRemove?: () => Promise<MyPodResult>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState<'register' | 'remove' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // A new registration (or a removal from another device) ends editing.
+  useEffect(() => {
+    setEditing(false);
+    setError(null);
+  }, [podId]);
+
+  const showForm = !podId || editing;
+  const valid = normalizePodId(draft) !== null;
+
+  const submit = async () => {
+    const id = normalizePodId(draft);
+    if (!id || !onRegister || busy) return;
+    setBusy('register');
+    setError(null);
+    const result = await onRegister(id);
+    setBusy(null);
+    if (result.status === 'ok') {
+      setEditing(false);
+      setDraft('');
+    } else {
+      setError(result.message);
+    }
+  };
+
+  const confirmRemove = () => {
+    if (!onRemove || busy) return;
+    Alert.alert('Remove this pod from your account?', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy('remove');
+          setError(null);
+          const result = await onRemove();
+          setBusy(null);
+          if (result.status !== 'ok') setError(result.message);
+        },
+      },
+    ]);
+  };
+
+  if (!loaded) {
+    return (
+      <View style={styles.podCard}>
+        <Text style={styles.cardSubtitle}>MY POD</Text>
+        <ActivityIndicator size="small" color="#9ca3af" style={myPodStyles.loading} />
+      </View>
+    );
+  }
+
+  if (!showForm && podId) {
+    const status = POD_LINK_TEXT[link];
+    return (
+      <View style={styles.podCard}>
+        <Text style={styles.assignmentTitle}>
+          My pod · <Text style={myPodStyles.mono}>{podId}</Text>
+        </Text>
+        <View style={myPodStyles.statusRow}>
+          <View style={[myPodStyles.statusDot, { backgroundColor: status.color }]} />
+          <Text style={myPodStyles.statusText}>{status.label}</Text>
+        </View>
+        {error ? <Text style={myPodStyles.error}>{error}</Text> : null}
+        <View style={styles.assignmentActions}>
+          <TouchableOpacity
+            onPress={() => {
+              setDraft(podId);
+              setError(null);
+              setEditing(true);
+            }}
+            disabled={busy !== null}
+            accessibilityRole="button"
+            style={[myPodStyles.secondaryBtn, busy ? styles.disabledBtn : null]}
+          >
+            <Text style={myPodStyles.secondaryBtnText}>Change</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={confirmRemove}
+            disabled={busy !== null}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy !== null, busy: busy === 'remove' }}
+            style={[styles.assignmentBtnOutline, busy ? styles.disabledBtn : null]}
+          >
+            {busy === 'remove' ? <ActivityIndicator size="small" color="#dc2626" /> : null}
+            <Text style={styles.assignmentBtnOutlineText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  const disabled = !valid || busy !== null;
+  return (
+    <View style={styles.podCard}>
+      <Text style={styles.assignmentTitle}>My pod</Text>
+      <Text style={[styles.assignmentDetail, myPodStyles.helper]}>
+        Register the pod you carry so the map shows you and your pod as one.
+      </Text>
+      <TextInput
+        style={[styles.input, myPodStyles.mono, myPodStyles.input]}
+        value={draft}
+        onChangeText={(text) => {
+          setDraft(text.toUpperCase().replace(/[\s-]/g, ''));
+          setError(null);
+        }}
+        placeholder="e.g. A1B2C3D4"
+        placeholderTextColor="#9ca3af"
+        autoCapitalize="characters"
+        autoCorrect={false}
+        maxLength={8}
+        editable={busy === null}
+        accessibilityLabel="Pod ID"
+      />
+      {error ? <Text style={myPodStyles.error}>{error}</Text> : null}
+      <View style={[styles.assignmentActions, myPodStyles.formActions]}>
+        {connectedPodId ? (
+          <TouchableOpacity
+            onPress={() => {
+              setDraft(connectedPodId);
+              setError(null);
+            }}
+            disabled={busy !== null}
+            accessibilityRole="button"
+            style={[myPodStyles.secondaryBtn, busy ? styles.disabledBtn : null]}
+          >
+            <Text style={myPodStyles.secondaryBtnText}>Use connected pod</Text>
+          </TouchableOpacity>
+        ) : null}
+        {editing ? (
+          <TouchableOpacity
+            onPress={() => {
+              setEditing(false);
+              setError(null);
+            }}
+            disabled={busy !== null}
+            accessibilityRole="button"
+            style={[myPodStyles.secondaryBtn, busy ? styles.disabledBtn : null]}
+          >
+            <Text style={myPodStyles.secondaryBtnText}>Cancel</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity
+          onPress={submit}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityState={{ disabled, busy: busy === 'register' }}
+          style={[styles.navBtnPrimary, styles.navBtnInactive, styles.assignmentBtn, disabled ? styles.disabledBtn : null]}
+        >
+          {busy === 'register' ? <ActivityIndicator size="small" color="#ffffff" /> : null}
+          <Text style={styles.navBtnText}>Register</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const myPodStyles = StyleSheet.create({
+  mono: {
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  loading: {
+    marginTop: 8,
+    alignSelf: 'flex-start',
+  },
+  helper: {
+    marginBottom: 10,
+  },
+  input: {
+    marginBottom: 0,
+    letterSpacing: 2,
+  },
+  formActions: {
+    flexWrap: 'wrap',
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  statusText: {
+    fontSize: 12,
+    color: '#374151',
+  },
+  error: {
+    fontSize: 12,
+    color: '#dc2626',
+    marginTop: 8,
+  },
+  secondaryBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  secondaryBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  yoursChip: {
+    backgroundColor: '#dbeafe',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 9999,
+    marginLeft: 6,
+  },
+  yoursChipText: {
+    color: '#1d4ed8',
+  },
+  ownerText: {
+    fontSize: 10,
+    color: '#6b7280',
+    marginTop: 2,
+  },
+});
+
 export function PodsView({
   nodes,
+  myPod,
+  connectedPodId = null,
+  onRegisterPod,
+  onRemovePod,
   citizenSosList = [],
   onSelectSos,
   assignment = null,
@@ -187,6 +456,17 @@ export function PodsView({
 
   return (
     <View style={styles.viewContainer}>
+      {myPod && (
+        <MyPodCard
+          podId={myPod.podId}
+          loaded={myPod.loaded}
+          link={myPod.link}
+          connectedPodId={connectedPodId}
+          onRegister={onRegisterPod}
+          onRemove={onRemovePod}
+        />
+      )}
+
       {assignment && (
         <AssignmentCard
           assignment={assignment}
@@ -297,10 +577,20 @@ export function PodsView({
                   <View style={styles.podCardLeft}>
                     <PulsingDot color={hasSosAlert ? "#ef4444" : "#22c55e"} />
                     <View style={styles.podCardMeta}>
-                      <Mono style={[styles.podCardTitle, hasSosAlert ? { color: '#dc2626' } : null]}>
-                        POD {node.id}
-                        {node.gatewayId === 'CITIZEN-APP-GATEWAY' ? ' (App Beacon)' : ''}
-                      </Mono>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Mono style={[styles.podCardTitle, hasSosAlert ? { color: '#dc2626' } : null]}>
+                          POD {node.id}
+                          {node.gatewayId === 'CITIZEN-APP-GATEWAY' ? ' (App Beacon)' : ''}
+                        </Mono>
+                        {node.isMine ? (
+                          <View style={myPodStyles.yoursChip}>
+                            <Text style={[styles.miniBadgeText, myPodStyles.yoursChipText]}>YOURS</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {!node.isMine && node.ownerName ? (
+                        <Text style={myPodStyles.ownerText}>{node.ownerName}</Text>
+                      ) : null}
                       <Mono style={styles.podCardSubText}>
                         {new Date(node.receivedAt).toLocaleTimeString()} · {node.hasGpsFix ? 'GPS fix' : 'No GPS fix'}
                       </Mono>

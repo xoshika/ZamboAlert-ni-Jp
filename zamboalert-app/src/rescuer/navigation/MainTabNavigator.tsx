@@ -60,6 +60,8 @@ import {
   TelemetryAuthError,
 } from "../services/telemetry";
 import { useRescuerBleOffline } from "../services/bleOffline";
+import { useMyPod } from "../services/useMyPod";
+import { connectedPodId, mergePodReports, myPodLink, podVictimAnchor } from "../services/podOwnership";
 import { useRescuerLogOutbox } from "../services/useRescuerLogOutbox";
 import { sameSosCitizen } from "../../services/sosBeacon";
 import { storeKeyFor } from "../services/logOutbox";
@@ -145,11 +147,13 @@ export function MainTabNavigator() {
   // Real rescuer GPS (for the Leaflet map + backend upload). The floor-plan
   // `userPos` above stays a percent position on the indoor schematic.
   const isRescuerSession = Boolean(currentUser && currentSession && currentUser.role === "rescuer");
+  // True while an accepted assignment is not yet reached: GPS runs in navigation mode.
+  const [assignmentEnRoute, setAssignmentEnRoute] = useState(false);
   const rescuerCoords = useRescuerGps(isRescuerSession, () => {
     toast.error("Location permission denied", {
       description: "Your position will not be shown on the map or shared.",
     });
-  }, false);
+  }, assignmentEnRoute);
   // Sign out automatically when the backend says this account was deleted or
   // is no longer approved (session check every 30 s, or a rejected location upload).
   const signedOutRef = useRef(false);
@@ -171,6 +175,8 @@ export function MainTabNavigator() {
   useRescuerSessionGuard(sessionToken, handleSessionRevoked);
   useRescuerLocationSync(sessionToken, rescuerCoords, () => handleSessionRevoked());
   const rescuerUserId = isRescuerSession ? currentUser?.id ?? null : null;
+  // The pod this rescuer carries (registered on the Pods tab); cached on the phone.
+  const myPod = useMyPod(sessionToken, rescuerUserId);
   const { pendingCount: unsentLogCount, submit: submitRescuerLog } = useRescuerLogOutbox(
     sessionToken,
     rescuerUserId,
@@ -258,6 +264,10 @@ export function MainTabNavigator() {
         description: "Your offline update reached the barangay.",
       }),
   }, isRescuerSession ? currentUser?.id ?? null : null);
+  const enRoute = assignment?.status === "accepted";
+  useEffect(() => {
+    setAssignmentEnRoute(enRoute);
+  }, [enRoute]);
 
   useEffect(() => {
     // Telemetry and SOS reads need the rescuer token; offline sessions can never read them.
@@ -391,20 +401,10 @@ export function MainTabNavigator() {
       : "";
 
   // Merge gateway telemetry (the last list received, kept while offline) with
-  // offline BLE pod/mesh telemetry; the newer report per pod wins.
-  const effectiveTelemetry = (() => {
-    const byNode = new Map<string, PodTelemetry>();
-    for (const report of gatewayTelemetry) {
-      byNode.set(report.nodeId, report);
-    }
-    for (const bleReport of blePods) {
-      const existing = byNode.get(bleReport.nodeId);
-      if (!existing || new Date(bleReport.receivedAt).getTime() >= new Date(existing.receivedAt).getTime()) {
-        byNode.set(bleReport.nodeId, bleReport);
-      }
-    }
-    return Array.from(byNode.values());
-  })();
+  // offline BLE pod/mesh telemetry; the newer report per pod wins (keeping the
+  // pod's registered owner from the server).
+  const effectiveTelemetry = mergePodReports(gatewayTelemetry, blePods);
+  const podOwnership = { myPodId: myPod.podId, ownPosition: rescuerCoords };
 
   // 1. Live SOS reports from hardware LoRa pods (online gateway or offline BLE pod bridge).
   // One entry per SOS phone the pod names (it takes turns, one per packet);
@@ -413,13 +413,12 @@ export function MainTabNavigator() {
   const podSosVictims = effectiveTelemetry
     .filter((report) => (report.msgType === 1 || report.bleVictims > 0) && report.gatewayId !== "CITIZEN-APP-GATEWAY")
     .flatMap((report) => {
-      const hasGpsFix = report.fix && report.sats > 0 && report.lat !== null && report.lng !== null;
-      // A pod with no GPS fix that this phone is connected to over Bluetooth
-      // is within Bluetooth range of the rescuer, and the citizen is within
-      // Bluetooth range of the pod: pin it at the rescuer's own position,
-      // marked approximate. Pods relayed over LoRa may be far away: no pin.
-      const nearRescuer =
-        !hasGpsFix && report.gatewayId === "BLE-POD-LOCAL" && rescuerCoords ? rescuerCoords : null;
+      // The pod's GPS fix; with none, a pod near a rescuer borrows that
+      // rescuer's position, marked approximate: this phone's for its own pod
+      // or the pod it is connected to over Bluetooth, the owner's for another
+      // online rescuer's pod. Pods relayed over LoRa may be far away: no pin.
+      const anchor = podVictimAnchor(report, podOwnership);
+      const hasGpsFix = anchor !== null && anchor.hasGpsFix;
       const situationByStatus: Record<number, string> = {
         1: "safe",
         2: "injured",
@@ -452,9 +451,9 @@ export function MainTabNavigator() {
           report.gatewayId === "BLE-POD-LOCAL" || report.gatewayId === "BLE-POD-LORA" ? "" : serverDataAge
         }`,
         disasterType: caller.disasterType || "",
-        lat: hasGpsFix ? report.lat : nearRescuer?.lat ?? null,
-        lng: hasGpsFix ? report.lng : nearRescuer?.lng ?? null,
-        hasLocation: hasGpsFix || nearRescuer !== null,
+        lat: anchor ? anchor.lat : null,
+        lng: anchor ? anchor.lng : null,
+        hasLocation: anchor !== null,
         hasGpsFix,
         isLive: true,
       }));
@@ -570,6 +569,14 @@ export function MainTabNavigator() {
   );
 
   const allMapVictims = [...liveVictims, ...liveSosVictims];
+
+  // Pods tab: re-read the registered pod each time the tab opens.
+  const refreshMyPod = myPod.refresh;
+  useEffect(() => {
+    if (tab === "pods") void refreshMyPod();
+  }, [tab, refreshMyPod]);
+  const myPodHeard = myPodLink(myPod.podId, gatewayTelemetry, gatewayStatus === "online", blePods);
+  const bleConnectedPodId = connectedPodId(blePods, bleStatus === "connected");
 
   const clearSelection = () => {
     setSelectedVictim("");
@@ -854,6 +861,7 @@ export function MainTabNavigator() {
             setUserPos={setUserPos}
             rescuerCoords={rescuerCoords}
             pods={effectiveTelemetry.filter((report) => report.gatewayId !== "CITIZEN-APP-GATEWAY")}
+            myPodId={myPod.podId}
             isNavigating={isNavigating}
             setIsNavigating={setIsNavigating}
             toast={toast}
@@ -900,7 +908,13 @@ export function MainTabNavigator() {
                 disasterType: v.disasterType,
               })),
               gatewayId: report.gatewayId,
+              isMine: myPod.podId !== null && report.nodeId === myPod.podId,
+              ownerName: report.owner ? report.owner.name || "Rescuer" : null,
             }))}
+            myPod={{ podId: myPod.podId, loaded: myPod.loaded, link: myPodHeard }}
+            connectedPodId={bleConnectedPodId}
+            onRegisterPod={myPod.register}
+            onRemovePod={myPod.remove}
             citizenSosList={visibleCitizenSosList}
             onSelectSos={handleSelectVictim}
             assignment={assignment}

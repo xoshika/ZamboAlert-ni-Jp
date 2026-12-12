@@ -12,6 +12,7 @@ import type { SosRouteView } from '../utils/useSosRoute';
 import { bearingDeg, compassLabel, distanceM, formatDistance, formatEta, isNavigableVictim } from '../services/navigation';
 import { situationLabel } from '../services/sosResolution';
 import { LEAFLET_CSS, LEAFLET_JS } from './leafletAssets';
+import { mapPodPayload } from '../services/podOwnership';
 import { DISASTERS, disasterKey } from '../../theme/disasters';
 
 
@@ -140,6 +141,62 @@ const LEAFLET_HTML = `
     .pod-pin.pod-alert {
       background-color: #dc2626;
     }
+    /* A rescuer and the pod they carry, drawn as one marker: a blue "P"
+       badge at its top-right, and a red pulsing ring while the pod has SOS. */
+    .pod-badge {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 2px solid #ffffff;
+      background-color: #2563eb;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 8px;
+      font-weight: bold;
+      line-height: 12px;
+      text-align: center;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+      pointer-events: none;
+      z-index: 2;
+    }
+    @keyframes sos-ring {
+      0% { transform: scale(0.75); opacity: 1; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+    .sos-ring {
+      position: absolute;
+      width: 38px;
+      height: 38px;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 3px solid #dc2626;
+      animation: sos-ring 1.4s ease-out infinite;
+      pointer-events: none;
+    }
+    /* Own marker: centred on the 23px blue dot (centre 11.5px). */
+    .rescuer-icon .pod-badge { left: 13px; top: -7px; display: none; }
+    .rescuer-icon .sos-ring { left: -7.5px; top: -7.5px; display: none; }
+    /* Another rescuer with their pod: rounded square "R" (22px, centre 11px). */
+    .owner-pin {
+      position: relative;
+      width: 22px;
+      height: 22px;
+      box-sizing: border-box;
+      border-radius: 6px;
+      border: 2px solid #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 11px;
+      font-weight: bold;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+    }
+    .owner-icon .pod-badge { left: 12px; top: -8px; }
+    .owner-icon .sos-ring { left: -8px; top: -8px; }
     .disaster-zone-tooltip {
       background: transparent;
       border: none;
@@ -255,6 +312,10 @@ const LEAFLET_HTML = `
     var victimMarkers = {};
     var centeredLiveVictims = {};
     var podMarkers = {};
+    // Other rescuers' pods drawn with their owner, by pod nodeId.
+    var ownerMarkers = {};
+    // The rescuer's own pod (badge on the own marker), or null.
+    var ownPod = null;
     var rescuerMarker = null;
     var rescuerAccuracyCircle = null;
     var centeredOnRescuer = false;
@@ -349,6 +410,23 @@ const LEAFLET_HTML = `
       }
     }
 
+    function rescuerPopupHtml() {
+      if (!ownPod) return '<b>You are here</b>';
+      return '<b>You are here</b><br>Your pod ' + escapeHtml(ownPod.nodeId) +
+        (ownPod.isAlert ? '<br>SOS callers: ' + escapeHtml(ownPod.sosCallers) : '');
+    }
+
+    // Shows the own pod's badge (and its SOS ring) on the own marker.
+    function applyOwnPod() {
+      var el = rescuerMarker && rescuerMarker.getElement ? rescuerMarker.getElement() : null;
+      if (!el) return;
+      var badge = el.querySelector('.pod-badge');
+      var ring = el.querySelector('.sos-ring');
+      if (badge) badge.style.display = ownPod ? 'block' : 'none';
+      if (ring) ring.style.display = ownPod && ownPod.isAlert ? 'block' : 'none';
+      rescuerMarker.setPopupContent(rescuerPopupHtml());
+    }
+
     function updateRescuer(rescuer, hasSelectedVictim) {
       if (!rescuer) {
         stopRescuerGlide();
@@ -382,17 +460,19 @@ const LEAFLET_HTML = `
       if (!rescuerMarker) {
         var rescuerIcon = L.divIcon({
           className: 'rescuer-icon',
-          html: '<div class="rescuer-cone"></div><div class="rescuer-pin rescuer-pulsing"></div>',
+          html: '<div class="sos-ring"></div><div class="rescuer-cone"></div>' +
+            '<div class="rescuer-pin rescuer-pulsing"></div><div class="pod-badge">P</div>',
           iconSize: [18, 18],
           iconAnchor: [9, 9]
         });
         rescuerMarker = L.marker(latlng, { icon: rescuerIcon, zIndexOffset: 1000 }).addTo(map);
-        rescuerMarker.bindPopup('<b>You are here</b>');
+        rescuerMarker.bindPopup(rescuerPopupHtml());
         rescuerFix = latlng;
         rescuerFixAt = Date.now();
         drawRescuerAt(latlng, radius);
       }
       applyRescuerHeading();
+      applyOwnPod();
 
       var moved = !rescuerFix || rescuerFix[0] !== latlng[0] || rescuerFix[1] !== latlng[1];
       if (moved) {
@@ -506,12 +586,108 @@ const LEAFLET_HTML = `
 
     function podPopupHtml(p) {
       return '<b>Pod ' + escapeHtml(p.nodeId) + '</b>' +
+        (p.owner ? '<br>Registered to ' + escapeHtml(p.owner.name || 'Rescuer') + ' (offline)' : '') +
         '<br>RSSI ' + escapeHtml(p.loraRssi) + ' dBm · Hops: ' + escapeHtml(p.hopCount) +
         '<br>Victims nearby: ' + escapeHtml(p.bleVictims) +
         '<br>Last seen: ' + (p.lastSeenSec == null ? 'unknown' : escapeHtml(p.lastSeenSec) + 's ago');
     }
 
-    function updatePods(pods) {
+    function ownerStatusColor(status) {
+      var s = String(status || '').toLowerCase();
+      if (s === 'available') return '#22c55e';
+      if (s === 'en-route' || s === 'en_route' || s === 'busy') return '#f59e0b';
+      return '#9ca3af';
+    }
+
+    function ownerPopupHtml(p) {
+      var o = p.owner || {};
+      return '<b>' + escapeHtml(o.name || 'Rescuer') + ' · ' + escapeHtml(o.status || 'unknown') + '</b>' +
+        '<br>Pod ' + escapeHtml(p.nodeId) +
+        (p.isAlert ? '<br>SOS callers: ' + escapeHtml(p.sosCallers) : '');
+    }
+
+    function ownerIconKey(p) {
+      return ownerStatusColor(p.owner && p.owner.status) + (p.isAlert ? ':sos' : '');
+    }
+
+    function makeOwnerIcon(p) {
+      return L.divIcon({
+        className: 'owner-icon',
+        html: (p.isAlert ? '<div class="sos-ring"></div>' : '') +
+          '<div class="owner-pin" style="background-color: ' + ownerStatusColor(p.owner && p.owner.status) + ';">R</div>' +
+          '<div class="pod-badge">P</div>',
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+    }
+
+    function stopOwnerGlide(entry) {
+      if (entry.anim !== null) {
+        cancelAnimationFrame(entry.anim);
+        entry.anim = null;
+      }
+    }
+
+    // Same glide as the own marker: ease out over the time since the last
+    // position (at most 1.2 s); big jumps snap.
+    function glideOwnerTo(entry, latlng) {
+      var now = Date.now();
+      var duration = Math.min(RESCUER_GLIDE_MAX_MS, now - entry.fixAt);
+      entry.fix = latlng;
+      entry.fixAt = now;
+      stopOwnerGlide(entry);
+      var from = entry.drawn;
+      if (!from || !(duration > 0) || map.distance(from, latlng) > RESCUER_TELEPORT_M) {
+        entry.drawn = latlng;
+        entry.marker.setLatLng(latlng);
+        return;
+      }
+      var started = null;
+      function step(ts) {
+        if (started === null) started = ts;
+        var p = Math.min(1, (ts - started) / duration);
+        var e = 1 - Math.pow(1 - p, 3);
+        entry.drawn = [from[0] + (latlng[0] - from[0]) * e, from[1] + (latlng[1] - from[1]) * e];
+        entry.marker.setLatLng(entry.drawn);
+        entry.anim = p < 1 ? requestAnimationFrame(step) : null;
+      }
+      entry.anim = requestAnimationFrame(step);
+    }
+
+    function updateOwnerPods(list) {
+      var newIds = list.map(function(p) { return p.nodeId; });
+      for (var id in ownerMarkers) {
+        if (newIds.indexOf(id) === -1) {
+          stopOwnerGlide(ownerMarkers[id]);
+          map.removeLayer(ownerMarkers[id].marker);
+          delete ownerMarkers[id];
+        }
+      }
+      list.forEach(function(p) {
+        var latlng = [p.lat, p.lng];
+        var entry = ownerMarkers[p.nodeId];
+        if (!entry) {
+          var marker = L.marker(latlng, { icon: makeOwnerIcon(p), zIndexOffset: 500 }).addTo(map);
+          marker.bindPopup(ownerPopupHtml(p));
+          ownerMarkers[p.nodeId] = {
+            marker: marker, iconKey: ownerIconKey(p), fix: latlng, fixAt: Date.now(), drawn: latlng, anim: null
+          };
+          return;
+        }
+        var key = ownerIconKey(p);
+        if (entry.iconKey !== key) {
+          entry.marker.setIcon(makeOwnerIcon(p));
+          entry.iconKey = key;
+        }
+        entry.marker.setPopupContent(ownerPopupHtml(p));
+        if (entry.fix[0] !== latlng[0] || entry.fix[1] !== latlng[1]) glideOwnerTo(entry, latlng);
+      });
+    }
+
+    function updatePods(allPods) {
+      // Pods with an online owner are drawn with that rescuer (older apps send no kind).
+      var pods = allPods.filter(function(p) { return p.kind !== 'owner'; });
+      updateOwnerPods(allPods.filter(function(p) { return p.kind === 'owner'; }));
       var newIds = pods.map(function(p) { return p.nodeId; });
       for (var id in podMarkers) {
         if (newIds.indexOf(id) === -1) {
@@ -592,6 +768,10 @@ const LEAFLET_HTML = `
     function updateMap(data) {
       if (data.pods) {
         updatePods(data.pods);
+      }
+      if ('ownPod' in data) {
+        ownPod = data.ownPod || null;
+        applyOwnPod();
       }
       if ('rescuer' in data) {
         updateRescuer(data.rescuer, Boolean(data.hasSelectedVictim));
@@ -682,6 +862,7 @@ export function MapView({
   setUserPos,
   rescuerCoords = null,
   pods = [],
+  myPodId = null,
   isNavigating,
   setIsNavigating,
   toast,
@@ -707,6 +888,8 @@ export function MapView({
   setUserPos: (pos: { x: number; y: number }) => void;
   rescuerCoords?: RescuerCoords | null;
   pods?: PodTelemetry[];
+  /** The pod this rescuer registered: drawn as a badge on the own marker. */
+  myPodId?: string | null;
   isNavigating: boolean;
   setIsNavigating: (val: boolean) => void;
   toast: any;
@@ -793,24 +976,6 @@ export function MapView({
       };
     });
 
-  const podGpsList = pods
-    .filter((p) => p.fix && p.lat != null && p.lng != null && Number.isFinite(p.lat) && Number.isFinite(p.lng))
-    .map((p) => {
-      const receivedMs = Date.parse(p.receivedAt);
-      return {
-        nodeId: p.nodeId,
-        lat: p.lat as number,
-        lng: p.lng as number,
-        loraRssi: p.loraRssi,
-        hopCount: p.hopCount,
-        bleVictims: p.bleVictims,
-        isAlert: p.msgType === 1 || p.bleVictims > 0,
-        lastSeenSec: Number.isFinite(receivedMs)
-          ? Math.max(0, Math.round((Date.now() - receivedMs) / 1000))
-          : null,
-      };
-    });
-
   const rescuerGps =
     rescuerCoords && Number.isFinite(rescuerCoords.lat) && Number.isFinite(rescuerCoords.lng)
       ? {
@@ -821,11 +986,16 @@ export function MapView({
         }
       : null;
 
+  // Plain pods (at their fix), other rescuers with their pod (at the rescuer),
+  // and the own pod (a badge on the own marker).
+  const podPayload = mapPodPayload(pods, { myPodId, ownPosition: rescuerGps });
+
   const sendMapUpdate = () => {
     const data = {
       type: 'update',
       victims: victimGpsList,
-      pods: podGpsList,
+      pods: podPayload.pods,
+      ownPod: podPayload.ownPod,
       rescuer: rescuerGps,
       hasSelectedVictim: victimGpsList.some((v) => v.isSelected),
       route: route
@@ -851,7 +1021,7 @@ export function MapView({
     if (mapReady) {
       sendMapUpdate();
     }
-  }, [mapReady, victims, selectedVictim, rescuerCoords, pods, route]);
+  }, [mapReady, victims, selectedVictim, rescuerCoords, pods, myPodId, route]);
 
   // Reset ready state when mapType changes to force a fresh hand-shake
   useEffect(() => {

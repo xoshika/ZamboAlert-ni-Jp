@@ -28,6 +28,25 @@ export interface PodTelemetry {
   receivedAt: string;
   /** Every SOS phone the pod hears, by name (pods name one per packet, in turn). */
   victims?: PodVictim[];
+  /**
+   * The rescuer who registered this pod (GET /api/telemetry only); null or
+   * absent when none, for citizen virtual pods, and for Bluetooth reports.
+   */
+  owner?: PodOwner | null;
+}
+
+/** A pod's registered rescuer. Position fields are null unless `online`. */
+export interface PodOwner {
+  rescuerId: number;
+  name: string;
+  status: string | null;
+  /** That rescuer's app uploaded a location in the last 60 s. */
+  online: boolean;
+  lat: number | null;
+  lng: number | null;
+  accuracy: number | null;
+  heading: number | null;
+  locationUpdatedAt: string | null;
 }
 
 export type CitizenSosStatus = 'active' | 'assigned' | 'accepted' | 'arrived' | 'resolved' | 'cancelled';
