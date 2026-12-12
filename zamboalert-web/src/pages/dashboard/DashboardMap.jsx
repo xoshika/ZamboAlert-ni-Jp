@@ -31,9 +31,17 @@ import {
 import { DRIFT_THRESHOLD_M, useSteadyPodPositions } from "./podDriftFilter";
 import { MapPlaceSearch } from "./MapPlaceSearch";
 import { offlineMapStyle, styleHasGlyphs } from "./offlineMapStyle";
-
-// Rescuer GPS older than this is drawn greyed out as possibly stale.
-const RESCUER_LOCATION_STALE_SEC = 120;
+import {
+  ACCURACY_SOURCE_ID,
+  ROUTES_SOURCE_ID,
+  RescuerMarkerLayer,
+  buildRescuerUnits,
+  metersPerPixelAtZoom0,
+  podHasSos,
+  podIsCombined,
+  podSosCallerLines,
+  popupLineNode,
+} from "./rescuerMarkers";
 
 // Pod LoRa range rings: a static dashed boundary plus two staggered "ping"
 // rings that sweep from the pod out to the edge of its range.
@@ -50,10 +58,6 @@ function prefersReducedMotion() {
 
 function podHasFix(pod) {
   return !!pod.fix && Number.isFinite(pod.lat) && Number.isFinite(pod.lng);
-}
-
-function podHasSos(pod) {
-  return pod.msgType === 1 || pod.bleVictims > 0;
 }
 
 function podColor() {
@@ -92,11 +96,6 @@ function getGateways(pods) {
   // The gateway has no GPS: until an official saves its position in
   // Settings -> Location, it sits at the GATEWAY_LAT/LNG built into its firmware.
   return [...byId.values()].map((gw) => ({ ...gw, isPlaceholder: !gw.locationSet }));
-}
-
-// Mapbox GL draws 512 px tiles, so one pixel at zoom 0 covers this many meters.
-function metersPerPixelAtZoom0(lat) {
-  return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 512;
 }
 
 // Circle-layer radius for a ring at `progress` (0..1) of the pod's range. It
@@ -737,6 +736,8 @@ export function TacticalMap({
   const mapRef = useRef(null);
   const markersRef = useRef([]);
   const podMarkersRef = useRef([]);
+  // Rescuer (and rescuer + pod) markers, kept across polls; see rescuerMarkers.js.
+  const rescuerLayerRef = useRef(null);
   const gatewayMarkersRef = useRef(new Map()); // gatewayId -> { marker, popupContent }
   // Read by setup3DLayers, which runs once on style load, after the pods may
   // already have arrived.
@@ -974,11 +975,38 @@ export function TacticalMap({
       });
     });
 
-    // 5. Rescuer Dispatch Routes Layer
-    if (!map.getSource("rescuer-routes-src")) {
-      map.addSource("rescuer-routes-src", {
+    // 5. Rescuer GPS accuracy circles (data is kept current by the rescuer marker layer)
+    if (!map.getSource(ACCURACY_SOURCE_ID)) {
+      map.addSource(ACCURACY_SOURCE_ID, {
         type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
+        data: rescuerLayerRef.current?.accuracyData() ?? { type: "FeatureCollection", features: [] },
+      });
+    }
+
+    if (!map.getLayer("rescuer-accuracy")) {
+      map.addLayer({
+        id: "rescuer-accuracy",
+        type: "circle",
+        source: ACCURACY_SOURCE_ID,
+        paint: {
+          // Radius in meters at every zoom (same expression as a full pod range ring).
+          "circle-radius": podPulseRadius(1),
+          "circle-color": ["get", "color"],
+          "circle-opacity": 0.12,
+          "circle-stroke-color": ["get", "color"],
+          "circle-stroke-width": 1,
+          "circle-stroke-opacity": 0.6,
+          "circle-pitch-alignment": "map",
+          "circle-pitch-scale": "map",
+        },
+      });
+    }
+
+    // 6. Rescuer Dispatch Routes Layer
+    if (!map.getSource(ROUTES_SOURCE_ID)) {
+      map.addSource(ROUTES_SOURCE_ID, {
+        type: "geojson",
+        data: rescuerLayerRef.current?.routeData() ?? { type: "FeatureCollection", features: [] },
       });
     }
 
@@ -986,7 +1014,7 @@ export function TacticalMap({
       map.addLayer({
         id: "rescuer-routes-lines",
         type: "line",
-        source: "rescuer-routes-src",
+        source: ROUTES_SOURCE_ID,
         paint: {
           "line-color": ["get", "color"],
           "line-width": 3,
@@ -1354,69 +1382,6 @@ export function TacticalMap({
       }
     });
 
-    // 3. Rescuer Units
-    rescuers.forEach((r) => {
-      const lat = parseCoordinate(r.lat || r.latitude);
-      const lng = parseCoordinate(r.lng || r.longitude);
-      if (lat && lng) {
-        const updatedMs = r.locationUpdatedAt ? Date.parse(r.locationUpdatedAt) : NaN;
-        const ageSec = Number.isFinite(updatedMs) ? Math.max(0, Math.round((Date.now() - updatedMs) / 1000)) : null;
-        const isStale = ageSec !== null && ageSec > RESCUER_LOCATION_STALE_SEC;
-        const lastUpdateText =
-          ageSec === null ? "unknown" : ageSec < 60 ? `${ageSec}s ago` : `${Math.floor(ageSec / 60)} min ago`;
-
-        const el = document.createElement("div");
-        el.className = "relative flex flex-col items-center justify-center cursor-pointer";
-        // Markers have no z-index, so the one added last is drawn on top. Pod
-        // markers are rebuilt on every 3 s telemetry poll and would cover a
-        // rescuer standing at a pod. Stay above all pins, below open popups (1020).
-        el.style.zIndex = "10";
-        // Mapbox writes opacity on the marker element itself, so dim the children instead.
-        const dimStyle = isStale ? ' style="opacity: 0.5;"' : "";
-        // The dark ring sets the rescuer apart from the white-bordered pod and SOS pins.
-        el.innerHTML = `
-          <div${dimStyle} class="relative flex items-center justify-center w-6 h-6 rounded-lg border-2 border-white ring-2 ring-slate-900 text-[9px] font-bold font-mono shadow-md ${
-            isStale
-              ? "bg-slate-500 text-white"
-              : r.status === "available"
-              ? "bg-emerald-600 text-white"
-              : r.status === "en-route"
-              ? "bg-amber-500 text-white"
-              : r.status === "on-scene"
-              ? "bg-teal-600 text-white"
-              : "bg-red-600 text-white"
-          }">
-            R
-          </div>
-          <span data-rescuer-id${dimStyle} class="absolute top-7 bg-slate-900/90 text-slate-100 text-[8px] px-1.5 py-px rounded border border-slate-700 font-mono whitespace-nowrap shadow-xs">
-          </span>
-        `;
-        // Rescuer details come from sign-up forms, so they are set as text, never as HTML.
-        el.querySelector("[data-rescuer-id]").textContent = r.id;
-
-        const popupContent = document.createElement("div");
-        popupContent.innerHTML = `
-          <div style="font-family: sans-serif; font-size: 11px; padding: 2px;">
-            <strong data-rescuer-name></strong><br/>
-            <span style="font-size: 9px; opacity: 0.8; text-transform: uppercase;">Status: ${rescuerStatusLabel(r.status)}</span><br/>
-            <span style="font-size: 9px; opacity: 0.8;">Last update: ${lastUpdateText}</span>
-          </div>
-        `;
-        popupContent.querySelector("[data-rescuer-name]").textContent = r.name;
-        const popup = new mapboxgl.Popup({ offset: [0, -14], closeButton: false }).setDOMContent(popupContent);
-
-        const marker = new mapboxgl.Marker({ element: el, anchor: "center" })
-          .setLngLat([lng, lat])
-          .setPopup(popup)
-          .addTo(map);
-
-        el.addEventListener("mouseenter", () => marker.togglePopup());
-        el.addEventListener("mouseleave", () => marker.togglePopup());
-
-        markersRef.current.push(marker);
-      }
-    });
-
     // 4. Victims / Casualties with Interactive Dispatch Popup
     casualties.forEach((c) => {
       const lat = parseCoordinate(c.latitude || c.lat);
@@ -1462,55 +1427,67 @@ export function TacticalMap({
       }
     });
 
-    // 5. Update Rescuer Routes in GeoJSON Source
-    const routeFeatures = [];
+  }, [alerts, casualties, selected, selectedCasualtyId, onSelect, onSelectCasualty]);
+
+  // Rescuer markers. A rescuer carrying their registered pod while online is
+  // one combined marker (the pod effect below skips that pod). Markers persist
+  // per rescuer and glide between fixes, so they are synced, not rebuilt.
+  const rescuerUnits = useMemo(() => buildRescuerUnits(rescuers, pods), [rescuers, pods]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    let layer = rescuerLayerRef.current;
+    if (layer && layer.map !== map) {
+      layer.destroy();
+      layer = null;
+    }
+    if (!layer) {
+      layer = new RescuerMarkerLayer(map);
+      rescuerLayerRef.current = layer;
+    }
+    layer.sync(rescuerUnits);
+  }, [rescuerUnits]);
+
+  // Dispatch route lines, from the rescuer's marker to its SOS or victim.
+  useEffect(() => {
+    const routes = [];
     rescuers
       .filter((r) => r.assignedAlert || r.assignedTargetType)
       .forEach((r) => {
         let tLat = null;
         let tLng = null;
-        let pulseColor = "#dc2626";
+        let color = "#dc2626";
 
         if (r.assignedAlert) {
           const alert = alerts.find((a) => a.id === r.assignedAlert);
           if (alert) {
-            tLat = parseCoordinate(alert.lat || alert.latitude);
-            tLng = parseCoordinate(alert.lng || alert.longitude);
+            tLat = parseCoordinate(alert.lat ?? alert.latitude);
+            tLng = parseCoordinate(alert.lng ?? alert.longitude);
           }
         } else if (r.assignedTargetType === "victim") {
           const victim = casualties.find((c) => String(c.id) === String(r.assignedTargetId));
           if (victim) {
-            tLat = parseCoordinate(victim.latitude || victim.lat);
-            tLng = parseCoordinate(victim.longitude || victim.lng);
-            pulseColor = "#f59e0b";
+            tLat = parseCoordinate(victim.latitude ?? victim.lat);
+            tLng = parseCoordinate(victim.longitude ?? victim.lng);
+            color = "#f59e0b";
           }
         }
 
-        const rLat = parseCoordinate(r.lat || r.latitude);
-        const rLng = parseCoordinate(r.lng || r.longitude);
-
-        if (rLat && rLng && tLat && tLng) {
-          routeFeatures.push({
-            type: "Feature",
-            geometry: {
-              type: "LineString",
-              coordinates: [
-                [rLng, rLat],
-                [tLng, tLat],
-              ],
-            },
-            properties: { color: pulseColor },
-          });
+        if (r.dbId != null && Number.isFinite(tLat) && Number.isFinite(tLng)) {
+          routes.push({ key: String(r.dbId), lat: tLat, lng: tLng, color });
         }
       });
+    rescuerLayerRef.current?.setRoutes(routes);
+  }, [rescuers, alerts, casualties, rescuerUnits]);
 
-    if (map.getSource("rescuer-routes-src")) {
-      map.getSource("rescuer-routes-src").setData({
-        type: "FeatureCollection",
-        features: routeFeatures,
-      });
-    }
-  }, [alerts, rescuers, casualties, selected, selectedCasualtyId, onSelect, onSelectCasualty]);
+  useEffect(
+    () => () => {
+      rescuerLayerRef.current?.destroy();
+      rescuerLayerRef.current = null;
+    },
+    []
+  );
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1519,7 +1496,8 @@ export function TacticalMap({
     if (!map) return;
 
     pods.forEach((pod) => {
-      if (!podHasFix(pod)) return;
+      // Carried by its online owner: drawn as part of the rescuer's marker.
+      if (!podHasFix(pod) || podIsCombined(pod)) return;
 
       const activeSos = podHasSos(pod);
       const color = podColor(pod);
@@ -1547,28 +1525,14 @@ export function TacticalMap({
       range.textContent = `LoRa range ${podRangeLabel} (${radioSummary()})`;
       range.style.color = "#64748b";
       popupContent.append(title, details);
-      // Who is calling and which SOS button they pressed (from each phone's
-      // beacon). The pod names one phone per packet, in turn; the backend
-      // collects them in pod.victims. Older backends send only the nearest.
-      const describeCaller = (name, type) =>
-        [name, type ? String(type).toUpperCase() : ""].filter(Boolean).join(" · ");
-      const callers = Array.isArray(pod.victims) && pod.victims.length
-        ? pod.victims.map((v) => describeCaller(v.name, v.disasterType)).filter(Boolean)
-        : [describeCaller(pod.nearestVictimId, pod.disasterType)].filter(Boolean);
-      if (activeSos && callers.length) {
-        const heading = document.createElement("div");
-        heading.textContent = callers.length === 1 ? `SOS: ${callers[0]}` : `SOS from ${callers.length} phones:`;
-        heading.style.cssText = "color:#b91c1c;font-weight:600";
-        popupContent.append(heading);
-        if (callers.length > 1) {
-          callers.forEach((caller) => {
-            const line = document.createElement("div");
-            line.textContent = `• ${caller}`;
-            line.style.cssText = "color:#b91c1c;padding-left:6px";
-            popupContent.append(line);
-          });
-        }
+      if (pod.owner) {
+        const owner = document.createElement("div");
+        // The name comes from a sign-up form, so it is set as text, never as HTML.
+        owner.textContent = `Registered to ${pod.owner.name || "a rescuer"}${pod.owner.online ? "" : " (offline)"}`;
+        owner.style.color = "#64748b";
+        popupContent.append(owner);
       }
+      popupContent.append(...podSosCallerLines(pod).map(popupLineNode));
       popupContent.append(signal, range);
       if (Number.isFinite(pod.gpsJitterM)) {
         const drift = document.createElement("div");
@@ -1890,6 +1854,15 @@ export function TacticalMap({
                   POD
                 </span>
                 <span>LoRa Rescuer Pod</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="relative w-4 h-4 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-[8px] font-bold">
+                  R
+                  <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-blue-600 border border-white text-[5px] leading-none flex items-center justify-center">
+                    P
+                  </span>
+                </span>
+                <span>Rescuer carrying their pod</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-4 h-4 rounded-md bg-black text-white flex items-center justify-center text-[7px] font-bold">

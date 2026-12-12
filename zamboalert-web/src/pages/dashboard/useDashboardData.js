@@ -22,6 +22,29 @@ const formatLng = (value) =>
 
 const toCoord = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
+// Rescuer position fields. latNum/lngNum keep full precision for the map;
+// lat/lng are rounded "6.9214° N" strings for display text only.
+function rescuerPositionFields(latitude, longitude) {
+  const latNum = toCoord(latitude);
+  const lngNum = toCoord(longitude);
+  return { latNum, lngNum, lat: formatLat(latNum), lng: formatLng(lngNum) };
+}
+
+const LOCATION_KEYS = ["lat", "lng", "latNum", "lngNum", "locationUpdatedAt"];
+// Only GET /api/rescuers/locations sends these; the 12 s full list keeps them.
+const LIVE_KEYS = ["accuracy", "heading", "speed", "online", "recordedAt"];
+
+/** True when ISO time `a` is strictly older than ISO time `b` (missing/invalid times never count as older). */
+function isOlderIso(a, b) {
+  const ta = a ? Date.parse(a) : NaN;
+  const tb = b ? Date.parse(b) : NaN;
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta < tb;
+}
+
+function pickKeys(source, keys) {
+  return Object.fromEntries(keys.map((k) => [k, source[k]]));
+}
+
 const formatClock = (iso) => {
   const date = iso ? new Date(iso) : null;
   if (!date || Number.isNaN(date.getTime())) return "--:--";
@@ -186,22 +209,29 @@ export function useDashboardData() {
           status: rescuer.is_verified === 1 ? rescuer.status : "offline",
           role: rescuer.role || (rescuer.id_type?.toLowerCase().includes("tanod") ? "Tanod" : "Rescuer"),
           assignedZone: rescuer.assigned_zone || "Unassigned",
-          lat: formatLat(rescuer.latitude),
-          lng: formatLng(rescuer.longitude),
+          ...rescuerPositionFields(rescuer.latitude, rescuer.longitude),
           locationUpdatedAt: rescuer.location_updated_at || null,
+          podId: rescuer.pod_id || null,
           assignedTargetType: rescuer.assigned_target_type || null,
           assignedTargetId: rescuer.assigned_target_id || null,
           assignedTargetName: rescuer.assigned_target_name || null,
           assignedAlert: rescuer.assigned_target_type === "alert" ? rescuer.assigned_target_id : null,
         }));
-        // Keep a location already merged in by the live poll if this response lacks one,
-        // so the 12s full refresh does not blank markers between 5s location polls.
+        // The 12 s full refresh must not undo the 3 s live poll: keep the live-only
+        // fields (accuracy, online, ...), and keep the merged-in location when this
+        // response has none or an older one (a slow response can land after a newer poll).
         setRescuers((previous) => {
           const prevById = new Map(previous.map((r) => [r.dbId, r]));
           return mapped.map((r) => {
             const prior = prevById.get(r.dbId);
-            if (r.lat !== null || r.lng !== null || !prior || prior.lat === null) return r;
-            return { ...r, lat: prior.lat, lng: prior.lng, locationUpdatedAt: prior.locationUpdatedAt };
+            if (!prior) return r;
+            const merged = { ...r, ...pickKeys(prior, LIVE_KEYS) };
+            const priorHasLocation = prior.latNum != null && prior.lngNum != null;
+            const hasLocation = r.latNum != null && r.lngNum != null;
+            if (priorHasLocation && (!hasLocation || isOlderIso(r.locationUpdatedAt, prior.locationUpdatedAt))) {
+              Object.assign(merged, pickKeys(prior, LOCATION_KEYS));
+            }
+            return merged;
           });
         });
       }
@@ -224,12 +254,25 @@ export function useDashboardData() {
         const next = previous.map((r) => {
           const loc = byId.get(r.dbId);
           if (!loc) return r;
-          const lat = formatLat(loc.latitude);
-          const lng = formatLng(loc.longitude);
           const locationUpdatedAt = loc.location_updated_at || null;
-          if (r.lat === lat && r.lng === lng && r.locationUpdatedAt === locationUpdatedAt) return r;
+          // An overlapping slower request can return an older fix; never step back to it.
+          const stale = isOlderIso(locationUpdatedAt, r.locationUpdatedAt);
+          const update = {
+            ...(stale ? {} : { ...rescuerPositionFields(loc.latitude, loc.longitude), locationUpdatedAt }),
+            ...(stale
+              ? {}
+              : {
+                  accuracy: toCoord(loc.accuracy),
+                  heading: toCoord(loc.heading),
+                  speed: toCoord(loc.speed),
+                  recordedAt: loc.recorded_at || null,
+                }),
+            online: typeof loc.online === "boolean" ? loc.online : undefined,
+            podId: loc.pod_id === undefined ? r.podId ?? null : loc.pod_id || null,
+          };
+          if (Object.keys(update).every((k) => r[k] === update[k])) return r;
           changed = true;
-          return { ...r, lat, lng, locationUpdatedAt };
+          return { ...r, ...update };
         });
         return changed ? next : previous;
       });
@@ -319,7 +362,7 @@ export function useDashboardData() {
 
   useEffect(() => {
     fetchRescuerLocations();
-    const interval = setInterval(fetchRescuerLocations, 5000);
+    const interval = setInterval(fetchRescuerLocations, 3000);
     return () => clearInterval(interval);
   }, []);
 

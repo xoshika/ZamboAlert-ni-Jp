@@ -10,7 +10,7 @@ import {
   Wifi,
 } from "lucide-react";
 import RescuerReviewModal from "../../components/RescuerReviewModal";
-import { API_BASE_URL } from "../dashboard/dashboardApi";
+import { API_BASE_URL, apiFetch } from "../dashboard/dashboardApi";
 
 export default function RescuersTab({
   dbRescuers,
@@ -35,6 +35,26 @@ export default function RescuersTab({
   showReviewModal,
   setShowReviewModal,
 }) {
+  // Frees the rescuer's registered LoRa pod so it shows as an unowned pod
+  // (and can be registered to someone else).
+  const handleUnlinkPod = async (rescuer) => {
+    const name = `${rescuer.first_name || ""} ${rescuer.last_name || ""}`.trim() || `R-${rescuer.id}`;
+    if (!window.confirm(`Unlink pod ${rescuer.pod_id} from ${name}?`)) return;
+    try {
+      const response = await apiFetch(`/api/rescuers/${rescuer.id}/pod`, { method: "DELETE" });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || `Unlink failed (${response.status}).`);
+      }
+      showToast?.(`Pod ${rescuer.pod_id} unlinked from ${name}.`);
+    } catch (error) {
+      console.error("Failed to unlink pod", error);
+      showToast?.(error.message || "Failed to unlink pod.");
+    } finally {
+      fetchRescuers();
+    }
+  };
+
   return (
     <div className="space-y-5 animate-in fade-in-30 duration-200 flex-grow flex flex-col">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -176,19 +196,20 @@ export default function RescuersTab({
                     <th className="p-3">Phone</th>
                     <th className="p-3">Document Info</th>
                     <th className="p-3">Status</th>
+                    <th className="p-3">Pod</th>
                     <th className="p-3 text-right pr-4">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {isFetchingRescuers ? (
                     <tr>
-                      <td colSpan="6" className="p-8 text-center text-slate-400 italic">
+                      <td colSpan="7" className="p-8 text-center text-slate-400 italic">
                         Fetching registered rescuer accounts from SQLite database...
                       </td>
                     </tr>
                   ) : dbRescuers.length === 0 ? (
                     <tr>
-                      <td colSpan="6" className="p-8 text-center text-slate-400 italic">
+                      <td colSpan="7" className="p-8 text-center text-slate-400 italic">
                         No registered rescuer accounts found.
                       </td>
                     </tr>
@@ -209,7 +230,7 @@ export default function RescuersTab({
                     return matchesSearch && matchesFilter;
                   }).length === 0 ? (
                     <tr>
-                      <td colSpan="6" className="p-8 text-center text-slate-400 italic">
+                      <td colSpan="7" className="p-8 text-center text-slate-400 italic">
                         No rescuer accounts match the selected filters.
                       </td>
                     </tr>
@@ -256,6 +277,23 @@ export default function RescuersTab({
                                 <span className="w-1 h-1 rounded-full bg-amber-500" />
                                 Pending Approval
                               </span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            {rescuer.pod_id ? (
+                              <div className="flex flex-col items-start gap-1">
+                                <span className="font-semibold text-slate-700 select-all">{rescuer.pod_id}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnlinkPod(rescuer)}
+                                  title="Unlink this pod from the rescuer"
+                                  className="p-1 text-red-650 hover:text-white bg-red-50 hover:bg-red-600 border border-red-200 hover:border-red-600 rounded transition-all cursor-pointer flex items-center justify-center gap-1 text-[9px] font-bold font-sans uppercase px-1.5 py-1"
+                                >
+                                  Unlink pod
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">No pod</span>
                             )}
                           </td>
                           <td className="p-3 text-right pr-4">
