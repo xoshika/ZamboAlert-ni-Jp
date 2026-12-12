@@ -5,20 +5,94 @@ export interface RescuerCoords {
   lat: number;
   lng: number;
   accuracy: number | null;
-  /** Direction of travel or phone facing, degrees from north; null when unknown. Map only, never uploaded. */
+  /** Direction of travel or phone facing, degrees from north; null when unknown. */
   heading?: number | null;
-  /** GPS speed in m/s; null when unknown. Map only, never uploaded. */
+  /** GPS speed in m/s; null when unknown. */
   speed?: number | null;
+  /**
+   * When this live fix reached the app, by the phone's own clock (Date.now()).
+   * Absent or null for the phone's cached position, which is shown on the own
+   * map but never uploaded. The upload sends the fix's age measured from it
+   * (`ageMs`), so a phone clock that is minutes off does not matter.
+   */
+  receivedAt?: number | null;
 }
+
+/** A live fix ready to upload. */
+export type RescuerUploadFix = RescuerCoords & { receivedAt: number };
 
 /**
  * Outcome of one location upload.
- * - ok:           200, location stored
+ * - ok:           200, location received (the server keeps the newest fix)
  * - unauthorized: 401, token invalid/expired; caller should stop using this token
  * - no_profile:   404, logged-in user has no rescuer profile
- * - error:        network failure or any other status
+ * - rejected:     400, the server refused this fix (e.g. older than 10 min); do not send it again
+ * - error:        network failure or any other status; the same fix may be sent again
  */
-export type RescuerLocationResult = 'ok' | 'unauthorized' | 'no_profile' | 'error';
+export type RescuerLocationResult = 'ok' | 'unauthorized' | 'no_profile' | 'rejected' | 'error';
+
+/** How often the upload loop looks at the latest fix. */
+export const LOCATION_CHECK_INTERVAL_MS = 3000;
+/** With no newer fix, the last one is sent again this often, so the rescuer stays online (server: 60 s). */
+export const LOCATION_KEEPALIVE_MS = 15_000;
+/** A fix older than this is not sent at all (the server refuses fixes over 10 min old). */
+export const LOCATION_MAX_UPLOAD_AGE_MS = 9 * 60_000;
+
+/** The live fix in `coords`, or null for no position or the phone's cached position. */
+export function uploadFixFrom(coords: RescuerCoords | null | undefined): RescuerUploadFix | null {
+  if (!coords) return null;
+  const { receivedAt } = coords;
+  if (typeof receivedAt !== 'number' || !Number.isFinite(receivedAt)) return null;
+  if (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lng)) return null;
+  return { ...coords, receivedAt };
+}
+
+/** What the upload loop does on a tick. */
+export type LocationUploadDecision = 'send' | 'skip';
+
+/**
+ * Upload rule for one tick (`now` in ms since 1970):
+ * - nothing to send, or the fix is older than 9 min (GPS gave nothing new): skip;
+ * - the fix the server refused (`rejectedAt`, its receivedAt): skip;
+ * - a fix newer than the last one sent: send;
+ * - else the last fix again once 15 s passed since the last send: send.
+ */
+export function locationUploadDecision(
+  fix: { receivedAt: number } | null,
+  lastSent: { receivedAt: number; at: number } | null,
+  now: number,
+  rejectedAt: number | null = null,
+): LocationUploadDecision {
+  if (!fix) return 'skip';
+  if (now - fix.receivedAt > LOCATION_MAX_UPLOAD_AGE_MS) return 'skip';
+  if (rejectedAt !== null && fix.receivedAt <= rejectedAt) return 'skip';
+  if (!lastSent || fix.receivedAt > lastSent.receivedAt) return 'send';
+  return now - lastSent.at >= LOCATION_KEEPALIVE_MS ? 'send' : 'skip';
+}
+
+const inRangeOrNull = (value: number | null | undefined, min: number, max: number): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
+
+/** The server's limit for `ageMs`. */
+const MAX_AGE_MS = 600_000;
+
+/**
+ * POST body for one fix at `now` (phone clock, ms). `ageMs` is how old the fix
+ * is now, so a keep-alive resend carries the larger age. Values the server
+ * would refuse are sent as null (iOS reports -1 for an unknown heading or
+ * speed), so they never cost the whole fix.
+ */
+export function locationUploadBody(fix: RescuerUploadFix, now: number) {
+  const heading = inRangeOrNull(fix.heading, 0, Number.MAX_VALUE);
+  return {
+    lat: fix.lat,
+    lng: fix.lng,
+    accuracy: inRangeOrNull(fix.accuracy, 0, 10000),
+    heading: heading === null ? null : heading % 360,
+    speed: inRangeOrNull(fix.speed, 0, 200),
+    ageMs: Math.min(MAX_AGE_MS, Math.max(0, Math.round(now - fix.receivedAt))),
+  };
+}
 
 /**
  * Outcome of a session check.
@@ -55,12 +129,13 @@ export async function checkRescuerSession(token: string): Promise<RescuerSession
 }
 
 /**
- * POST the rescuer's current GPS position to the backend.
+ * POST one live GPS fix of the rescuer to the backend.
  * Never throws: failures are reported through the returned result.
  */
 export async function postRescuerLocation(
   token: string,
-  coords: RescuerCoords,
+  fix: RescuerUploadFix,
+  now: () => number = Date.now,
 ): Promise<RescuerLocationResult> {
   try {
     const response = await fetch(`${API_BASE_URL}/api/rescuers/me/location`, {
@@ -70,15 +145,15 @@ export async function postRescuerLocation(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        lat: coords.lat,
-        lng: coords.lng,
-        accuracy: coords.accuracy,
-      }),
+      body: JSON.stringify(locationUploadBody(fix, now())),
     });
     if (response.ok) return 'ok';
     if (response.status === 401) return 'unauthorized';
     if (response.status === 404) return 'no_profile';
+    if (response.status === 400) {
+      console.warn('Rescuer location upload refused (400); this fix is not sent again.');
+      return 'rejected';
+    }
     console.warn(`Rescuer location upload failed (${response.status}).`);
     return 'error';
   } catch (error) {

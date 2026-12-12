@@ -4,12 +4,16 @@ import * as Location from 'expo-location';
 import {
   GpsMode,
   GpsPosition,
+  LOCATION_CHECK_INTERVAL_MS,
   RescuerCoords,
   RescuerGpsWatch,
   checkRescuerSession,
   createRescuerGpsWatch,
+  locationUploadDecision,
   postRescuerLocation,
+  uploadFixFrom,
 } from '../services/rescuerLocation';
+import { FilterFix, acceptFix } from '../services/fixFilter';
 import { LAST_KNOWN_MAX_AGE_MS } from '../../services/phoneLocation';
 import { HEADING_MIN_MOVE_M, HeadingInput, distanceM, pickHeading } from '../services/navigation';
 import {
@@ -75,8 +79,10 @@ const GPS_RETRY_MS = 10000;
 
 function watchOptions(mode: GpsMode): Location.LocationOptions {
   return mode === 'navigating'
-    ? { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 2, timeInterval: 1000 }
-    : { accuracy: Location.Accuracy.High, distanceInterval: 5, timeInterval: 5000 };
+    ? { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 0, timeInterval: 1000 }
+    : // No distance filter: a phone standing still must keep getting fixes, or
+      // its last one would age past the upload limit and the rescuer drop offline.
+      { accuracy: Location.Accuracy.High, distanceInterval: 0, timeInterval: 3000 };
 }
 
 function toGpsPosition(pos: Location.LocationObject): GpsPosition | null {
@@ -97,12 +103,15 @@ function toGpsPosition(pos: Location.LocationObject): GpsPosition | null {
  * Returns the latest position, or null until one is known (or if permission is denied).
  * Until the first fresh fix it returns the phone's cached position (at most
  * 30 min old), since a first fix indoors or with no internet can take minutes.
+ * That position has no `receivedAt`, so it is never uploaded.
+ * Fresh fixes pass `acceptFix` (no poor-accuracy fixes right after a good one,
+ * no jumps, nothing older than the last fix); a live fix carries `receivedAt`.
  * A watch that could not start is tried again every 10 s and when the app
  * comes back to the front (Location turned on, permission granted in Settings).
  * `onPermissionDenied` is called at most once per mount.
  * While `navigating`, fixes come faster and more precise (BestForNavigation,
- * every 2 m / 1 s) and the compass fills in the heading when the rescuer moves
- * too slowly for the GPS heading. `heading` and `speed` are for the map only.
+ * every 1 s; otherwise every 3 s) and the compass fills in the
+ * heading when the rescuer moves too slowly for the GPS heading.
  */
 export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void, navigating = false) {
   const [coords, setCoords] = useState<RescuerCoords | null>(null);
@@ -120,8 +129,11 @@ export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void,
   const headingRef = useRef<number | null>(null);
   const compassRef = useRef<number | null>(null);
   const compassAppliedAtRef = useRef(0);
+  // The last fresh fix the filter accepted.
+  const acceptedRef = useRef<FilterFix | null>(null);
 
   useEffect(() => {
+    acceptedRef.current = null;
     if (!enabled) {
       coordsRef.current = null;
       fixRef.current = null;
@@ -135,6 +147,7 @@ export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void,
       if (!fresh) {
         // The phone's cached position, shown until the first fix: its heading
         // and speed may be old, and it does not anchor the movement bearing.
+        // No receivedAt: it is never uploaded.
         const cached: RescuerCoords = {
           lat: pos.lat,
           lng: pos.lng,
@@ -146,6 +159,9 @@ export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void,
         setCoords(cached);
         return;
       }
+      const candidate: FilterFix = { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, timestamp: pos.timestamp };
+      if (!acceptFix(acceptedRef.current, candidate)) return;
+      acceptedRef.current = candidate;
       const fix = { lat: pos.lat, lng: pos.lng, heading: pos.heading, speed: pos.speed };
       fixRef.current = fix;
       const anchor = anchorRef.current;
@@ -165,6 +181,7 @@ export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void,
         accuracy: pos.accuracy,
         heading: nextHeading,
         speed: pos.speed,
+        receivedAt: Date.now(),
       };
       coordsRef.current = next;
       setCoords(next);
@@ -283,12 +300,15 @@ export function useRescuerGps(enabled: boolean, onPermissionDenied?: () => void,
   return coords;
 }
 
-const LOCATION_SEND_INTERVAL_MS = 10000;
-const LOCATION_RESEND_UNCHANGED_MS = 30000;
+// After a 404 (no rescuer profile), wait this long before trying again.
+const LOCATION_NO_PROFILE_RETRY_MS = 30000;
 
 /**
- * Uploads the rescuer's latest coords to the backend every 10 s while a token and coords exist.
- * Skips a tick when coords are unchanged since the last successful send and that send was < 30 s ago.
+ * Uploads the rescuer's live GPS fix (with accuracy, heading, speed and its
+ * age `ageMs` at send time) while a token exists. Checks every 3 s: a newer fix is sent at
+ * once; with none, the last fix is sent again every 15 s so the rescuer stays
+ * online. A fix over 9 min old, the phone's cached position, and a fix the
+ * server refused (400) are never sent.
  * Never overlaps requests. A token that gets a 401 is not retried (logged once).
  */
 export function useRescuerLocationSync(
@@ -309,37 +329,33 @@ export function useRescuerLocationSync(
     let inFlight = false;
     let tokenRejected = false;
     let noProfileLogged = false;
-    let lastSent: { lat: number; lng: number; accuracy: number | null; at: number } | null = null;
+    let noProfileUntil = 0;
+    let lastSent: { receivedAt: number; at: number } | null = null;
+    // receivedAt of the newest fix the server refused (400).
+    let rejectedAt: number | null = null;
 
     const tick = async () => {
       if (!active || inFlight || tokenRejected) return;
-      const current = coordsRef.current;
-      if (!current) return;
-
       const now = Date.now();
-      if (
-        lastSent &&
-        lastSent.lat === current.lat &&
-        lastSent.lng === current.lng &&
-        lastSent.accuracy === current.accuracy &&
-        now - lastSent.at < LOCATION_RESEND_UNCHANGED_MS
-      ) {
-        return;
-      }
+      if (now < noProfileUntil) return;
+      const fix = uploadFixFrom(coordsRef.current);
+      if (!fix || locationUploadDecision(fix, lastSent, now, rejectedAt) !== 'send') return;
 
       inFlight = true;
       try {
-        const result = await postRescuerLocation(token, current);
+        const result = await postRescuerLocation(token, fix);
         if (!active) return;
         if (result === 'ok') {
-          lastSent = { ...current, at: Date.now() };
+          lastSent = { receivedAt: fix.receivedAt, at: Date.now() };
+        } else if (result === 'rejected') {
+          rejectedAt = fix.receivedAt;
         } else if (result === 'unauthorized') {
           tokenRejected = true;
           console.warn('Rescuer location upload rejected (401); session token not accepted. Not retrying for this session.');
           onUnauthorizedRef.current?.();
         } else if (result === 'no_profile') {
-          // Throttle retries to the unchanged-resend window instead of every tick.
-          lastSent = { ...current, at: Date.now() };
+          // Throttle retries instead of trying every tick.
+          noProfileUntil = Date.now() + LOCATION_NO_PROFILE_RETRY_MS;
           if (!noProfileLogged) {
             noProfileLogged = true;
             console.warn('Rescuer location upload: no rescuer profile for this account (404).');
@@ -355,7 +371,7 @@ export function useRescuerLocationSync(
     void tick();
     const timer = setInterval(() => {
       void tick();
-    }, LOCATION_SEND_INTERVAL_MS);
+    }, LOCATION_CHECK_INTERVAL_MS);
 
     return () => {
       active = false;
