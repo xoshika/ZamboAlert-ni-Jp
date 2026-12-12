@@ -142,6 +142,25 @@ function createTables() {
       db.run(`ALTER TABLE rescuers ADD COLUMN ${def}`, () => {});
     });
 
+    // Rescuer live location detail (POST /api/rescuers/me/location) and the
+    // rescuer's own LoRa pod. location_recorded_at is when the phone took the
+    // fix (ISO); location_updated_at stays the last contact time. pod_id is
+    // the pod's 8-char hex nodeId, held by at most one rescuer.
+    const rescuerLocationPodCols = [
+      'location_accuracy REAL',
+      'location_heading REAL',
+      'location_speed REAL',
+      'location_recorded_at TEXT',
+      'pod_id TEXT',
+    ];
+    rescuerLocationPodCols.forEach(def => {
+      db.run(`ALTER TABLE rescuers ADD COLUMN ${def}`, () => {});
+    });
+    db.run(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_rescuers_pod_id ON rescuers(pod_id) WHERE pod_id IS NOT NULL',
+      () => {}
+    );
+
     // ── Citizen phone SOS ─────────────────────────────────────────────────────
     // Persisted so a backend restart does not drop active SOS signals. The
     // phone proves ownership of its row with an ownerKey; only its sha256 is

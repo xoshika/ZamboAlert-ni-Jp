@@ -50,6 +50,12 @@ const CITIZEN_SOS_TTL_MS       = 10 * 60 * 1000;   // 10 min
 const CITIZEN_SOS_LIST_MS      = 24 * 60 * 60 * 1000; // 24 h: open SOS stay in GET /api/sos
 const CITIZEN_SOS_RESOLVED_MS  = 60 * 60 * 1000;   // 60 min: resolved SOS stay in GET /api/sos
 const POD_TTL_MS              = 90 * 1000;         // 90 s
+// A rescuer is online while their app reported within this window (location_updated_at).
+const RESCUER_ONLINE_MS       = 60 * 1000;         // 60 s
+// Rescuer location fixes: older than this are refused; a phone clock further
+// ahead than the skew is replaced by the server time.
+const LOCATION_MAX_AGE_MS     = 10 * 60 * 1000;    // 10 min
+const LOCATION_FUTURE_SKEW_MS = 30 * 1000;         // 30 s
 // Oldest buffered packet a gateway may deliver (its `ageMs`).
 const TELEMETRY_MAX_AGE_MS    = 10 * 60 * 1000;    // 10 min
 // A pod takes turns naming each SOS phone it hears (one per packet, each
@@ -785,6 +791,42 @@ function readGatewayLocation() {
   });
 }
 
+/**
+ * Rescuers who registered a pod, keyed by pod_id (one query per request).
+ * A DB error gives an empty map, so pods still show (with owner: null).
+ */
+function readPodOwners() {
+  return new Promise(resolve => {
+    db.all(
+      `SELECT id, first_name, last_name, status, latitude, longitude, location_accuracy,
+         location_heading, location_updated_at, pod_id
+       FROM rescuers WHERE pod_id IS NOT NULL`,
+      [],
+      (err, rows) => {
+        if (err || !rows) return resolve(new Map());
+        resolve(new Map(rows.map(r => [r.pod_id, r])));
+      }
+    );
+  });
+}
+
+/** The `owner` of a hardware pod in GET /api/telemetry; position only while the rescuer is online. */
+function podOwnerObject(row, now) {
+  if (!row) return null;
+  const online = rescuerOnline(row.location_updated_at, now);
+  return {
+    rescuerId: row.id,
+    name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
+    status: row.status,
+    online,
+    lat: online ? row.latitude : null,
+    lng: online ? row.longitude : null,
+    accuracy: online ? row.location_accuracy : null,
+    heading: online ? row.location_heading : null,
+    locationUpdatedAt: row.location_updated_at || null,
+  };
+}
+
 // Hardware pods come from the in-memory podTelemetry store; phone SOS shows up
 // as virtual "CITIZEN-APP-GATEWAY" pods built on the fly from citizen_sos, so
 // a backend restart does not drop them from the map.
@@ -801,9 +843,11 @@ app.get('/api/telemetry', requireReader, async (req, res) => {
   // falls back to the gateway-sent values. gatewayLocationSet tells the map
   // whether the position came from the dashboard (true) or the firmware (false).
   const gw = await readGatewayLocation();
+  const owners = await readPodOwners();
   const now = Date.now();
   pods = pods.map(p => ({
     ...p,
+    owner: podOwnerObject(owners.get(p.nodeId), now),
     ...(gw
       ? { gatewayLat: gw.lat, gatewayLng: gw.lng, gatewayLocationSet: true }
       : { gatewayLocationSet: false }),
@@ -816,7 +860,7 @@ app.get('/api/telemetry', requireReader, async (req, res) => {
   } catch (e) {
     return res.status(500).json({ message: 'Database error.' });
   }
-  const active = pods.concat(virtualPods)
+  const active = pods.concat(virtualPods.map(v => ({ ...v, owner: null })))
     .sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
   return res.json(active);
 });
@@ -1870,13 +1914,16 @@ app.get('/api/rescuers', requireOfficial, (req, res) => {
 // Declared before /api/rescuers/:id so the wildcard does not swallow it.
 app.get('/api/rescuers/locations', requireOfficial, (req, res) => {
   db.all(
-    `SELECT id, id_number, first_name, last_name, status, latitude, longitude, location_updated_at
+    `SELECT id, id_number, first_name, last_name, status, latitude, longitude, location_updated_at,
+       location_accuracy AS accuracy, location_heading AS heading, location_speed AS speed,
+       location_recorded_at AS recorded_at, pod_id
      FROM rescuers
      WHERE latitude IS NOT NULL AND longitude IS NOT NULL`,
     [],
     (err, rows) => {
       if (err) return res.status(500).json({ message: 'Database query error', error: err.message });
-      res.json(rows);
+      const now = Date.now();
+      res.json(rows.map(r => ({ ...r, online: rescuerOnline(r.location_updated_at, now) })));
     }
   );
 });
@@ -1887,23 +1934,155 @@ app.get('/api/rescuers/me/session', requireRescuer, (req, res) => {
   res.json({ active: true });
 });
 
+/** Optional number field: undefined/null → null; else must be a finite number in [min, max] (or [min, max) when maxExclusive). Returns { ok, value }. */
+function optionalNumber(v, min, max, maxExclusive = false) {
+  if (v === undefined || v === null) return { ok: true, value: null };
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || (maxExclusive ? v >= max : v > max)) {
+    return { ok: false, value: null };
+  }
+  return { ok: true, value: v };
+}
+
+/** Is the rescuer online: last contact (location_updated_at) within RESCUER_ONLINE_MS. */
+function rescuerOnline(locationUpdatedAt, now = Date.now()) {
+  const t = Date.parse(locationUpdatedAt || '');
+  return Number.isFinite(t) && now - t <= RESCUER_ONLINE_MS;
+}
+
 // POST /api/rescuers/me/location — rescuer mobile app reports its own GPS.
-// Does not touch the rescuer's status.
-app.post('/api/rescuers/me/location', requireRescuer, (req, res) => {
+// Body { lat, lng, accuracy?, heading?, speed?, recordedAt?, ageMs? }. Does not touch
+// the rescuer's status. location_updated_at is always the server time of this
+// contact (the online rule); the position fields only move forward in fix
+// time, so a late fix never replaces a newer one.
+app.post('/api/rescuers/me/location', requireRescuer, async (req, res) => {
   const body = req.body || {};
   if (!validNumber(body.lat, -90, 90) || !validNumber(body.lng, -180, 180)) {
     return res.status(400).json({ message: 'Valid lat (-90..90) and lng (-180..180) are required.' });
   }
-  const updatedAt = new Date().toISOString();
-  db.run(
-    'UPDATE rescuers SET latitude=?, longitude=?, location_updated_at=? WHERE LOWER(TRIM(email))=LOWER(TRIM(?))',
-    [body.lat, body.lng, updatedAt, req.mobileUser.email || ''],
-    function (err) {
-      if (err) return res.status(500).json({ message: 'Failed to update location', error: err.message });
-      if (this.changes === 0) return res.status(404).json({ message: 'Rescuer profile not found.' });
-      res.json({ message: 'Location updated.', updatedAt });
+  const accuracy = optionalNumber(body.accuracy, 0, 10000);
+  if (!accuracy.ok) return res.status(400).json({ message: 'accuracy must be a number from 0 to 10000 (meters).' });
+  const heading = optionalNumber(body.heading, 0, 360, true);
+  if (!heading.ok) return res.status(400).json({ message: 'heading must be a number from 0 to below 360 (degrees).' });
+  const speed = optionalNumber(body.speed, 0, 200);
+  if (!speed.ok) return res.status(400).json({ message: 'speed must be a number from 0 to 200 (m/s).' });
+
+  const nowMs = Date.now();
+  let recordedMs = nowMs;
+  // ageMs (how long ago the fix was taken) is immune to a wrong phone clock,
+  // so when present it wins over recordedAt.
+  const ageMs = optionalNumber(body.ageMs, 0, LOCATION_MAX_AGE_MS);
+  if (!ageMs.ok) return res.status(400).json({ message: 'ageMs must be a number from 0 to 600000.' });
+  if (ageMs.value !== null) {
+    recordedMs = nowMs - ageMs.value;
+  } else if (body.recordedAt !== undefined && body.recordedAt !== null) {
+    if (typeof body.recordedAt === 'number') recordedMs = body.recordedAt;
+    else if (typeof body.recordedAt === 'string' && body.recordedAt.trim()) recordedMs = Date.parse(body.recordedAt);
+    else recordedMs = NaN;
+    if (!Number.isFinite(recordedMs)) {
+      return res.status(400).json({ message: 'recordedAt must be ms since epoch or an ISO time.' });
     }
-  );
+  }
+  // A phone clock running ahead is trusted only up to the server's now.
+  if (recordedMs > nowMs + LOCATION_FUTURE_SKEW_MS) recordedMs = nowMs;
+  if (nowMs - recordedMs > LOCATION_MAX_AGE_MS) {
+    return res.status(400).json({ message: 'Location fix is too old.' });
+  }
+  const recordedAt = new Date(recordedMs).toISOString();
+  const updatedAt = new Date(nowMs).toISOString();
+  const email = req.mobileUser.email || '';
+  try {
+    // ISO strings of the same format compare correctly as text.
+    const stored = await dbRun(
+      `UPDATE rescuers SET latitude=?, longitude=?, location_accuracy=?, location_heading=?, location_speed=?,
+         location_recorded_at=?, location_updated_at=?
+       WHERE LOWER(TRIM(email))=LOWER(TRIM(?)) AND (location_recorded_at IS NULL OR location_recorded_at <= ?)`,
+      [body.lat, body.lng, accuracy.value, heading.value, speed.value, recordedAt, updatedAt, email, recordedAt]
+    );
+    if (stored.changes > 0) return res.json({ message: 'Location updated.', updatedAt, stored: true });
+    // Either no rescuer row, or it already holds a newer fix: only note the contact.
+    const touched = await dbRun(
+      'UPDATE rescuers SET location_updated_at=? WHERE LOWER(TRIM(email))=LOWER(TRIM(?))',
+      [updatedAt, email]
+    );
+    if (touched.changes === 0) return res.status(404).json({ message: 'Rescuer profile not found.' });
+    return res.json({ message: 'A newer location is already stored.', updatedAt, stored: false });
+  } catch (err) {
+    return res.status(500).json({ message: 'Failed to update location', error: err.message });
+  }
+});
+
+// ── Rescuer's own LoRa pod ────────────────────────────────────────────────────
+// A rescuer may register one pod (its 8-char hex nodeId) so maps can draw the
+// pod and the rescuer as one marker. A pod belongs to at most one rescuer
+// (unique index on rescuers.pod_id). Declared before /api/rescuers/:id/pod and
+// the other /api/rescuers/:id routes so "me" is never taken as an id.
+
+const POD_ID_RE = /^[0-9A-F]{8}$/;
+const POD_ID_FORMAT_MSG = 'Pod ID must be 8 characters (0-9, A-F).';
+const POD_TAKEN_MSG = 'This pod is registered to another rescuer.';
+
+/** Is this nodeId in the live hardware pod store (within POD_TTL_MS)? */
+function podSeen(podId) {
+  if (!podId) return false;
+  const cutoff = Date.now() - POD_TTL_MS;
+  return podTelemetry.some(p => p.nodeId === podId && Date.parse(p.receivedAt) >= cutoff);
+}
+
+// GET /api/rescuers/me/pod
+app.get('/api/rescuers/me/pod', requireRescuer, async (req, res) => {
+  try {
+    const rescuer = await findRescuerRowByEmail(req.mobileUser.email);
+    if (!rescuer) return res.status(404).json({ message: 'Rescuer profile not found.' });
+    const podId = rescuer.pod_id || null;
+    res.json({ podId, seen: podSeen(podId) });
+  } catch (err) {
+    res.status(500).json({ message: 'Database error.' });
+  }
+});
+
+// PUT /api/rescuers/me/pod — body { podId }; replaces the rescuer's previous pod.
+app.put('/api/rescuers/me/pod', requireRescuer, async (req, res) => {
+  const raw = (req.body || {}).podId;
+  const podId = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if (!POD_ID_RE.test(podId)) return res.status(400).json({ message: POD_ID_FORMAT_MSG });
+  try {
+    const rescuer = await findRescuerRowByEmail(req.mobileUser.email);
+    if (!rescuer) return res.status(404).json({ message: 'Rescuer profile not found.' });
+    const holder = await dbGet('SELECT id FROM rescuers WHERE pod_id=? AND id<>?', [podId, rescuer.id]);
+    if (holder) return res.status(409).json({ message: POD_TAKEN_MSG });
+    try {
+      await dbRun('UPDATE rescuers SET pod_id=? WHERE id=?', [podId, rescuer.id]);
+    } catch (err) {
+      // Another rescuer took it between the check and the write (unique index).
+      if (err && err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ message: POD_TAKEN_MSG });
+      throw err;
+    }
+    res.json({ podId, seen: podSeen(podId) });
+  } catch (err) {
+    res.status(500).json({ message: 'Database error.' });
+  }
+});
+
+// DELETE /api/rescuers/me/pod
+app.delete('/api/rescuers/me/pod', requireRescuer, async (req, res) => {
+  try {
+    const r = await dbRun('UPDATE rescuers SET pod_id=NULL WHERE LOWER(TRIM(email))=LOWER(TRIM(?))', [req.mobileUser.email || '']);
+    if (r.changes === 0) return res.status(404).json({ message: 'Rescuer profile not found.' });
+    res.json({ podId: null });
+  } catch (err) {
+    res.status(500).json({ message: 'Database error.' });
+  }
+});
+
+// DELETE /api/rescuers/:id/pod — an official unlinks a rescuer's pod.
+app.delete('/api/rescuers/:id/pod', requireOfficial, async (req, res) => {
+  try {
+    const r = await dbRun('UPDATE rescuers SET pod_id=NULL WHERE id=?', [req.params.id]);
+    if (r.changes === 0) return res.status(404).json({ message: 'Rescuer not found.' });
+    res.json({ podId: null });
+  } catch (err) {
+    res.status(500).json({ message: 'Database error.' });
+  }
 });
 
 // ── Rescuer's own dispatch assignment (rescuer mobile app) ────────────────────
