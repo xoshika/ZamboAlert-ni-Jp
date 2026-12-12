@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, TextInput, Text, TouchableOpacity } from 'react-native';
 import { Check, X } from 'lucide-react-native';
-import { styles } from '../screens/Auth.styles';
+import { useAuthStyles } from '../screens/Auth.styles';
 
 // ── Shared Text Input Component ──────────────────────────────────────────────
 export interface InputFieldProps {
@@ -27,6 +27,7 @@ export function InputField({
   autoCapitalize = "none",
   maxLength,
 }: InputFieldProps) {
+  const styles = useAuthStyles();
   return (
     <View style={styles.inputWrapper}>
       <Icon size={18} color="#9ca3af" style={styles.inputIcon} />
@@ -48,6 +49,7 @@ export function InputField({
 
 // ── Password Requirement Row Component ───────────────────────────────────────
 export function RequirementRow({ met, label }: { met: boolean; label: string }) {
+  const styles = useAuthStyles();
   return (
     <View style={styles.reqRow}>
       <View style={[styles.reqDot, met ? styles.reqDotMet : styles.reqDotUnmet]}>

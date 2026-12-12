@@ -1,9 +1,10 @@
 // src/context/FontScaleContext.tsx
 //
-// Text size chosen in the citizen Settings screen. The choice is kept on this
-// phone (expo-secure-store) and works offline. It only applies in a citizen
-// session: rescuer screens and the welcome/login/sign-up screens always get
-// scale 1.0, so shared components can scale unconditionally.
+// Text size chosen in Settings (citizen Settings tab, rescuer Settings from
+// the header gear). The choice is kept on this phone (expo-secure-store) and
+// works offline. It applies in a signed-in citizen or rescuer session; the
+// welcome/login/sign-up screens (no user) always get scale 1.0, so shared
+// components can scale unconditionally.
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from './AuthContext';
@@ -20,7 +21,7 @@ import {
 type FontScaleContextValue = {
   /** The saved choice (shown in Settings even when it does not apply). */
   option: FontScaleOptionId;
-  /** Effective multiplier: the choice in a citizen session, otherwise 1. */
+  /** Effective multiplier: the choice in a citizen or rescuer session, otherwise 1. */
   scale: number;
   setOption: (option: FontScaleOptionId) => void;
 };
@@ -58,7 +59,7 @@ export function FontScaleProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const scale = user?.role === 'citizen' ? fontScaleFor(option) : 1;
+  const scale = user?.role === 'citizen' || user?.role === 'rescuer' ? fontScaleFor(option) : 1;
 
   const value = useMemo(() => ({ option, scale, setOption }), [option, scale, setOption]);
   return <FontScaleContext.Provider value={value}>{children}</FontScaleContext.Provider>;

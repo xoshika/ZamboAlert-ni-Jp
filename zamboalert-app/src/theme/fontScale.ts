@@ -1,6 +1,6 @@
 // src/theme/fontScale.ts
 //
-// Text size setting for the citizen app (Settings → Display → Text size).
+// Text size setting for the citizen and rescuer apps (Settings → Display → Text size).
 // Pure helpers only (no expo / react-native imports) so `npm test` can load it.
 
 export type FontScaleOptionId = 'small' | 'default' | 'large' | 'xlarge';

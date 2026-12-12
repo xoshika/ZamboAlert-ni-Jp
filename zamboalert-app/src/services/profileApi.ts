@@ -1,11 +1,15 @@
-// Citizen profile calls for Settings (GET/PUT /api/citizens/me, photo,
-// password). Each throws an Error whose message can be shown to the user.
+// Own-profile calls for Settings, for citizens (/api/citizens/me) and rescuers
+// (/api/rescuers/me): profile, photo, password. Each throws an Error whose
+// message can be shown to the user.
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { API_BASE_URL } from '../config';
 import { fetchWithTimeout } from './fetchWithTimeout';
+import { profilePaths, profilePhotoPath, type ProfileRole } from './profilePaths';
 import type { PublicUser } from '../context/AuthContext';
 
-export type CitizenProfile = {
+export type { ProfileRole } from './profilePaths';
+
+export type Profile = {
   firstName: string;
   lastName: string;
   email: string;
@@ -42,42 +46,49 @@ async function call<T>(token: string, path: string, init: RequestInit = {}, time
   return data as T;
 }
 
-export function fetchProfile(token: string) {
-  return call<CitizenProfile>(token, '/api/citizens/me');
-}
+export type ProfileApi = ReturnType<typeof createProfileApi>;
 
-export function saveProfile(token: string, body: { firstName: string; lastName: string; contactNumber: string }) {
-  return call<CitizenProfile & { user: Partial<PublicUser> }>(token, '/api/citizens/me', {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
-}
-
-export function uploadPhoto(token: string, base64: string) {
-  return call<{ hasPhoto: true; photoAt: string }>(
-    token,
-    '/api/citizens/me/photo',
-    { method: 'PUT', body: JSON.stringify({ photo: base64 }) },
-    45_000,
-  );
-}
-
-export function removePhoto(token: string) {
-  return call<{ hasPhoto: false }>(token, '/api/citizens/me/photo', { method: 'DELETE' });
-}
-
-export function changePassword(token: string, currentPassword: string, newPassword: string) {
-  return call<{ message: string }>(token, '/api/citizens/me/password', {
-    method: 'POST',
-    body: JSON.stringify({ currentPassword, newPassword }),
-  });
-}
-
-/** Image source for the signed-in citizen's photo; `photoAt` busts the cache after a change. */
-export function photoSource(token: string, photoAt: string | null) {
+export function createProfileApi(role: ProfileRole) {
+  const paths = profilePaths(role);
   return {
-    uri: `${API_BASE_URL}/api/citizens/me/photo?v=${encodeURIComponent(photoAt || '')}`,
-    headers: { Authorization: `Bearer ${token}` },
+    fetchProfile(token: string) {
+      return call<Profile>(token, paths.profile);
+    },
+
+    saveProfile(token: string, body: { firstName: string; lastName: string; contactNumber: string }) {
+      return call<Profile & { user: Partial<PublicUser> }>(token, paths.profile, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      });
+    },
+
+    uploadPhoto(token: string, base64: string) {
+      return call<{ hasPhoto: true; photoAt: string }>(
+        token,
+        paths.photo,
+        { method: 'PUT', body: JSON.stringify({ photo: base64 }) },
+        45_000,
+      );
+    },
+
+    removePhoto(token: string) {
+      return call<{ hasPhoto: false }>(token, paths.photo, { method: 'DELETE' });
+    },
+
+    changePassword(token: string, currentPassword: string, newPassword: string) {
+      return call<{ message: string }>(token, paths.password, {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+    },
+
+    /** Image source for the signed-in user's photo; `photoAt` busts the cache after a change. */
+    photoSource(token: string, photoAt: string | null) {
+      return {
+        uri: `${API_BASE_URL}${profilePhotoPath(role, photoAt)}`,
+        headers: { Authorization: `Bearer ${token}` },
+      };
+    },
   };
 }
 

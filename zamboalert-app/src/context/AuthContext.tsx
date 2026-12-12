@@ -14,7 +14,7 @@ import {
   rememberLogin,
   updateRememberedUser,
 } from '../services/offlineLogin';
-import { changePassword as postPasswordChange } from '../services/citizenProfile';
+import { createProfileApi } from '../services/profileApi';
 
 // ── Password policy (ported from teammate's Auth.tsx) ──────────────────────
 export type PasswordRequirements = {
@@ -669,7 +669,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function changePassword(currentPassword: string, newPassword: string): Promise<string> {
     if (!user || !session) throw new Error('Sign in again to change your password.');
-    const result = await postPasswordChange(session.token, currentPassword, newPassword);
+    const result = await createProfileApi(user.role).changePassword(session.token, currentPassword, newPassword);
     // The old password must no longer open this phone offline.
     void rememberForOffline(user.email, newPassword, user.role, user, session);
     return result.message || 'Password changed.';

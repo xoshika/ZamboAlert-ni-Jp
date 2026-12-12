@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ActivityIndicator, TextInput, Alert, StyleSheet, Platform } from 'react-native';
 import { AlertTriangle, MapPin, Route } from 'lucide-react-native';
 import { Mono, PulsingDot } from '../components/SharedUI';
-import { styles } from '../theme/styles';
+import { useRescuerStyles } from '../theme/styles';
+import { useFontScale } from '../../context/FontScaleContext';
+import { scaleFont } from '../../theme/fontScale';
 import { CitizenSosReport } from '../services/telemetry';
 import { Assignment, AssignmentStatus } from '../services/assignment';
 import { AssignmentAction } from '../utils/hooks';
@@ -50,11 +52,12 @@ interface PodsViewProps {
   onShowAssignmentRoute?: () => void;
 }
 
-const STATUS_CHIP: Record<AssignmentStatus, { label: string; chip: object; text: object }> = {
-  assigned: { label: 'Assigned', chip: styles.assignmentChipAssigned, text: styles.assignmentChipTextAssigned },
-  accepted: { label: 'Accepted', chip: styles.assignmentChipAccepted, text: styles.assignmentChipTextAccepted },
-  arrived: { label: 'Arrived', chip: styles.assignmentChipArrived, text: styles.assignmentChipTextArrived },
-};
+// Style names, looked up in the scaled styles at render time.
+const STATUS_CHIP = {
+  assigned: { label: 'Assigned', chip: 'assignmentChipAssigned', text: 'assignmentChipTextAssigned' },
+  accepted: { label: 'Accepted', chip: 'assignmentChipAccepted', text: 'assignmentChipTextAccepted' },
+  arrived: { label: 'Arrived', chip: 'assignmentChipArrived', text: 'assignmentChipTextArrived' },
+} as const satisfies Record<AssignmentStatus, { label: string; chip: string; text: string }>;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -85,6 +88,7 @@ function AssignmentCard({
   onAction?: (action: AssignmentAction) => void;
   onShowRoute?: () => void;
 }) {
+  const styles = useRescuerStyles();
   const chip = STATUS_CHIP[assignment.status] ?? STATUS_CHIP.assigned;
   const target = assignment.target as Record<string, unknown> | null;
 
@@ -126,8 +130,8 @@ function AssignmentCard({
     <View style={styles.podCard}>
       <View style={styles.assignmentHeaderRow}>
         <Text style={styles.cardSubtitle}>ASSIGNMENT</Text>
-        <View style={[styles.assignmentChip, chip.chip]}>
-          <Text style={[styles.badgeText, chip.text]}>{chip.label}</Text>
+        <View style={[styles.assignmentChip, styles[chip.chip]]}>
+          <Text style={[styles.badgeText, styles[chip.text]]}>{chip.label}</Text>
         </View>
       </View>
 
@@ -205,6 +209,9 @@ function MyPodCard({
   onRegister?: (podId: string) => Promise<MyPodResult>;
   onRemove?: () => Promise<MyPodResult>;
 }) {
+  const styles = useRescuerStyles();
+  const { scale } = useFontScale();
+  const myPodStyles = useMemo(() => createMyPodStyles(scale), [scale]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState<'register' | 'remove' | null>(null);
@@ -366,76 +373,81 @@ function MyPodCard({
   );
 }
 
-const myPodStyles = StyleSheet.create({
-  mono: {
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-  },
-  loading: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-  },
-  helper: {
-    marginBottom: 10,
-  },
-  input: {
-    marginBottom: 0,
-    letterSpacing: 2,
-  },
-  formActions: {
-    flexWrap: 'wrap',
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statusText: {
-    fontSize: 12,
-    color: '#374151',
-  },
-  error: {
-    fontSize: 12,
-    color: '#dc2626',
-    marginTop: 8,
-  },
-  secondaryBtn: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  secondaryBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  yoursChip: {
-    backgroundColor: '#dbeafe',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 9999,
-    marginLeft: 6,
-  },
-  yoursChipText: {
-    color: '#1d4ed8',
-  },
-  ownerText: {
-    fontSize: 10,
-    color: '#6b7280',
-    marginTop: 2,
-  },
-});
+function createMyPodStyles(scale: number) {
+  const f = (size: number) => scaleFont(size, scale);
+  return StyleSheet.create({
+    mono: {
+      fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    },
+    loading: {
+      marginTop: 8,
+      alignSelf: 'flex-start',
+    },
+    helper: {
+      marginBottom: 10,
+    },
+    input: {
+      marginBottom: 0,
+      letterSpacing: 2,
+    },
+    formActions: {
+      flexWrap: 'wrap',
+    },
+    statusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 6,
+    },
+    statusDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    statusText: {
+      flexShrink: 1,
+      fontSize: f(12),
+      color: '#374151',
+    },
+    error: {
+      fontSize: f(12),
+      color: '#dc2626',
+      marginTop: 8,
+    },
+    secondaryBtn: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: '#d1d5db',
+      backgroundColor: '#ffffff',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 10,
+    },
+    secondaryBtnText: {
+      fontSize: f(12),
+      fontWeight: '600',
+      color: '#374151',
+      textAlign: 'center',
+    },
+    yoursChip: {
+      backgroundColor: '#dbeafe',
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 9999,
+      marginLeft: 6,
+    },
+    yoursChipText: {
+      color: '#1d4ed8',
+    },
+    ownerText: {
+      fontSize: f(10),
+      color: '#6b7280',
+      marginTop: 2,
+    },
+  });
+}
 
 export function PodsView({
   nodes,
@@ -451,6 +463,9 @@ export function PodsView({
   onAssignmentAction,
   onShowAssignmentRoute,
 }: PodsViewProps) {
+  const styles = useRescuerStyles();
+  const { scale } = useFontScale();
+  const myPodStyles = useMemo(() => createMyPodStyles(scale), [scale]);
   const podSosCount = nodes.filter((n) => n.isSos || (n.bleVictims && n.bleVictims > 0)).length;
   const totalSosCount = podSosCount + citizenSosList.length;
 
@@ -498,7 +513,7 @@ export function PodsView({
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
             <AlertTriangle size={14} color="#dc2626" />
-            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#dc2626', letterSpacing: 0.5 }}>
+            <Text style={{ flexShrink: 1, fontSize: scaleFont(11, scale), fontWeight: 'bold', color: '#dc2626', letterSpacing: 0.5 }}>
               DIRECT CITIZEN SOS ALERTS ({citizenSosList.length})
             </Text>
           </View>
@@ -549,7 +564,7 @@ export function PodsView({
                   }}
                 >
                   <MapPin size={13} color="#ffffff" />
-                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#ffffff' }}>
+                  <Text style={{ flexShrink: 1, fontSize: scaleFont(11, scale), fontWeight: 'bold', color: '#ffffff', textAlign: 'center' }}>
                     LOCATE ON MAP / RADAR
                   </Text>
                 </TouchableOpacity>
@@ -577,8 +592,8 @@ export function PodsView({
                   <View style={styles.podCardLeft}>
                     <PulsingDot color={hasSosAlert ? "#ef4444" : "#22c55e"} />
                     <View style={styles.podCardMeta}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Mono style={[styles.podCardTitle, hasSosAlert ? { color: '#dc2626' } : null]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <Mono style={[styles.podCardTitle, { flexShrink: 1 }, hasSosAlert ? { color: '#dc2626' } : null]}>
                           POD {node.id}
                           {node.gatewayId === 'CITIZEN-APP-GATEWAY' ? ' (App Beacon)' : ''}
                         </Mono>

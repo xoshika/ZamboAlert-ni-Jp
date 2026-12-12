@@ -1,79 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
-import { User, LogOut, Clock, RefreshCw, Key, ShieldAlert, Smartphone } from 'lucide-react-native';
-import { styles, settingsStyles } from '../screens/Auth.styles';
-import { UserRecord, SessionDetails } from '../utils/authData';
-import { InputField } from './FormElements';
-
-// ── SessionSettingsSection Component ─────────────────────────────────────────
-// Displays the rescuer account summary and session details.
-interface SessionSettingsProps {
-  // The app's PublicUser carries `name`; UserRecord's `username` is never set.
-  currentUser: UserRecord & { name?: string };
-  session: SessionDetails;
-  onLogout: () => void;
-}
-
-export function SessionSettingsSection({
-  currentUser,
-  session,
-  onLogout,
-}: SessionSettingsProps) {
-  const [sessionTimeRemaining, setSessionTimeRemaining] = useState<number>(0);
-
-  // Track session countdown
-  useEffect(() => {
-    const updateTime = () => {
-      const remaining = Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000));
-      setSessionTimeRemaining(remaining);
-    };
-
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, [session]);
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, "0")}`;
-  };
-
-  return (
-    <View style={settingsStyles.container}>
-      <Text style={settingsStyles.sectionTitle}>SECURITY SETTINGS</Text>
-
-      {/* Account Profile Summary */}
-      <View style={settingsStyles.card}>
-        <Text style={settingsStyles.cardHeader}>Rescuer Account</Text>
-        <View style={settingsStyles.row}>
-          <Text style={settingsStyles.label}>Username:</Text>
-          <Text style={settingsStyles.value}>{currentUser.name || currentUser.email}</Text>
-        </View>
-        <View style={settingsStyles.row}>
-          <Text style={settingsStyles.label}>Email:</Text>
-          <Text style={settingsStyles.value}>{currentUser.email}</Text>
-        </View>
-        <View style={settingsStyles.row}>
-          <Text style={settingsStyles.label}>Contact:</Text>
-          <Text style={settingsStyles.value}>{(currentUser as any).contactNumber || 'N/A'}</Text>
-        </View>
-        <View style={settingsStyles.row}>
-          <Text style={settingsStyles.label}>Status:</Text>
-          <Text style={[settingsStyles.value, { color: "#10b981", fontWeight: "bold" }]}>
-            VERIFIED RESCUER
-          </Text>
-        </View>
-      </View>
-
-      {/* Log Out Button */}
-      <TouchableOpacity onPress={onLogout} style={settingsStyles.logoutBtn}>
-        <LogOut size={16} color="#ffffff" style={{ marginRight: 8 }} />
-        <Text style={settingsStyles.logoutBtnText}>Logout</Text>
-      </TouchableOpacity>
-    </View>
-  );
-}
+import { View, Text, TouchableOpacity } from 'react-native';
+import { Clock } from 'lucide-react-native';
+import { useAuthStyles } from '../screens/Auth.styles';
 
 // ── SessionTimeoutOverlay Component ──────────────────────────────────────────
 // Renders when inactivity timeout is about to trigger, offering an extend button.
@@ -88,6 +16,7 @@ export function SessionTimeoutOverlay({
   onRenew,
   onExpire,
 }: SessionTimeoutOverlayProps) {
+  const styles = useAuthStyles();
   const [timeLeft, setTimeLeft] = useState<number>(0);
 
   useEffect(() => {

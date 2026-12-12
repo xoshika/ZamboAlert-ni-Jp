@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 import { View, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlertTriangle } from "lucide-react-native";
-import { styles } from "../theme/styles";
+import { useRescuerStyles } from "../theme/styles";
 
 type ToastType = "success" | "info" | "error";
 
@@ -23,6 +23,7 @@ const ToastContext = createContext<ToastContextType | undefined>(undefined);
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toastMsg, setToastMsg] = useState<ToastMessage | null>(null);
   const insets = useSafeAreaInsets();
+  const styles = useRescuerStyles();
 
   const success = (title: string, options?: { description?: string }) => {
     setToastMsg({ type: "success", title, desc: options?.description });

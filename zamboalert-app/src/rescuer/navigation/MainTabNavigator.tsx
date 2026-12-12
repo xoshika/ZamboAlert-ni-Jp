@@ -19,15 +19,14 @@ import {
   Activity,
   Crosshair,
   Settings,
-  X,
   LifeBuoy,
 } from "lucide-react-native";
 
 import { useAuth } from "../../context/AuthContext";
 import { useToast } from "../context/ToastContext";
-import { SessionSettingsSection } from "../components/SessionComponents";
+import { RescuerSettingsModal } from "../components/RescuerSettingsModal";
 import { Mono, PulsingDot } from "../components/SharedUI";
-import { styles } from "../theme/styles";
+import { useRescuerStyles } from "../theme/styles";
 import { RadarView } from "../components/RadarView";
 import { MapView } from "../components/MapView";
 import { VictimStatusModal } from "../components/VictimStatusModal";
@@ -119,6 +118,7 @@ export function MainTabNavigator() {
   const { user: currentUser, session: currentSession, logout } = useAuth();
   const toast = useToast();
   const insets = useSafeAreaInsets();
+  const styles = useRescuerStyles();
 
   const [showSettings, setShowSettings] = useState(false);
   const [tab, setTab] = useState("radar");
@@ -767,7 +767,7 @@ export function MainTabNavigator() {
             <View style={styles.headerLogoBox}>
               <Navigation size={11} color="#ffffff" style={{ transform: [{ rotate: "45deg" }] }} />
             </View>
-            <Text style={styles.headerTitle}>ZamboAlert</Text>
+            <Text style={styles.headerTitle} numberOfLines={1}>ZamboAlert</Text>
             <View style={styles.headerBadge}>
               <Text style={styles.headerBadgeText}>rescuers</Text>
             </View>
@@ -816,7 +816,7 @@ export function MainTabNavigator() {
           onPress={() => handleSelectVictim(liveSosVictims[0].id)}
           style={styles.criticalAlertBanner}
         >
-          <View style={styles.row}>
+          <View style={[styles.row, { flexShrink: 1 }]}>
             <AlertTriangle size={14} color="#ffffff" style={{ marginRight: 6 }} />
             <Mono style={styles.criticalAlertText}>
               LIVE SOS — {liveSosVictims[0].label}
@@ -836,7 +836,7 @@ export function MainTabNavigator() {
           onPress={() => handleSelectVictim(criticalVictim.id)}
           style={styles.criticalAlertBanner}
         >
-          <View style={styles.row}>
+          <View style={[styles.row, { flexShrink: 1 }]}>
             <AlertTriangle size={14} color="#ffffff" style={{ marginRight: 6 }} />
             <Mono style={styles.criticalAlertText}>
               {criticalVictim.label} TRAPPED
@@ -1014,25 +1014,11 @@ export function MainTabNavigator() {
         );
       })()}
 
-      {showSettings && (
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { maxHeight: "80%" }]}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-              <Text style={styles.modalTitle}>Security & Profile</Text>
-              <TouchableOpacity onPress={() => setShowSettings(false)}>
-                <X size={20} color="#6b7280" />
-              </TouchableOpacity>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <SessionSettingsSection
-                currentUser={currentUser as any}
-                session={currentSession}
-                onLogout={logout}
-              />
-            </ScrollView>
-          </View>
-        </View>
-      )}
+      <RescuerSettingsModal
+        visible={showSettings}
+        onClose={() => setShowSettings(false)}
+        onLogout={() => logout()}
+      />
     </View>
   );
 }

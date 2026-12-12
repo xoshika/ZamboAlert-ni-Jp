@@ -4,7 +4,9 @@ import Svg, { Circle, Line } from 'react-native-svg';
 import { ArrowDown, ArrowUp, Minus } from 'lucide-react-native';
 import { Mono, PulsingDot } from './SharedUI';
 import { situationColors } from '../assets/displayConfig';
-import { styles } from '../theme/styles';
+import { useRescuerStyles } from '../theme/styles';
+import { useFontScale } from '../../context/FontScaleContext';
+import { scaleFont } from '../../theme/fontScale';
 import { DISASTERS, disasterKey } from '../../theme/disasters';
 import { useAnimatedValue } from '../utils/hooks';
 import { pulseIntervalMs, signalBand, type SignalTrend } from '../services/signalTrend';
@@ -76,6 +78,8 @@ export function RadarView({
   selected: string;
   onSelect: (id: string) => void;
 }) {
+  const styles = useRescuerStyles();
+  const { scale } = useFontScale();
   const target = victims.find((v) => v.id === selected) ?? victims[0];
   const bearing = useAnimatedValue(target?.bearing ?? 0);
   const arrowAngle = bearing - 180;
@@ -133,7 +137,7 @@ export function RadarView({
           <View style={styles.radarWrapper}>
             {isDirectSignal ? (
               <View style={{ alignItems: 'center', gap: 6, paddingHorizontal: 12 }}>
-                <Mono style={{ fontSize: 24, fontWeight: '700', color: '#dc2626' }}>
+                <Mono style={{ fontSize: scaleFont(24, scale), fontWeight: '700', color: '#dc2626' }}>
                   {target.signalStrength} dBm
                 </Mono>
                 <Mono style={styles.cardSubtitle}>
@@ -148,7 +152,7 @@ export function RadarView({
                       />
                       <Mono
                         style={{
-                          fontSize: 18,
+                          fontSize: scaleFont(18, scale),
                           fontWeight: '700',
                           color: TREND_STYLE[target.signalTrend as SignalTrend].color,
                         }}
@@ -167,7 +171,7 @@ export function RadarView({
                     Reading signal… walk a few steps, then watch for CLOSER or FARTHER.
                   </Mono>
                 )}
-                <Mono style={[styles.cardSubtitle, { textAlign: 'center', fontSize: 10 }]}>
+                <Mono style={[styles.cardSubtitle, { textAlign: 'center', fontSize: scaleFont(10, scale) }]}>
                   Walls, water and rubble weaken the signal: weak does not always mean far.
                 </Mono>
                 <TouchableOpacity
@@ -183,7 +187,7 @@ export function RadarView({
               </View>
             ) : typeof target.signalStrength === 'number' ? (
               <View style={{ alignItems: 'center', gap: 6, paddingHorizontal: 12 }}>
-                <Mono style={{ fontSize: 24, fontWeight: '700', color: '#dc2626' }}>
+                <Mono style={{ fontSize: scaleFont(24, scale), fontWeight: '700', color: '#dc2626' }}>
                   {target.signalStrength} dBm
                 </Mono>
                 <Mono style={[styles.cardSubtitle, { textAlign: 'center' }]}>
@@ -305,22 +309,22 @@ export function RadarView({
 
         <View style={styles.statsRow}>
           <View style={styles.statCell}>
-            <Mono style={styles.statVal}>
+            <Mono style={styles.statVal} numberOfLines={1} adjustsFontSizeToFit>
               {Number.isFinite(target.bearing) ? `${Math.round(bearing)}°` : "—"}
             </Mono>
             <Text style={styles.statLabel}>BEARING</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statCell}>
-            <Mono style={[styles.statVal, styles.textRed]}>
+            <Mono style={[styles.statVal, styles.textRed]} numberOfLines={1} adjustsFontSizeToFit>
               {Number.isFinite(target.distance) ? target.distance.toFixed(1) : "—"}
-              {Number.isFinite(target.distance) && <Text style={{ fontSize: 14 }}>m</Text>}
+              {Number.isFinite(target.distance) && <Text style={{ fontSize: scaleFont(14, scale) }}>m</Text>}
             </Mono>
             <Text style={styles.statLabel}>DISTANCE</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.statCell}>
-            <Mono style={styles.statVal}>
+            <Mono style={styles.statVal} numberOfLines={1} adjustsFontSizeToFit>
               {Number.isFinite(target.floor) ? (target.floor > 0 ? `+${target.floor}` : target.floor) : "—"}
             </Mono>
             <Text style={styles.statLabel}>FLOOR</Text>

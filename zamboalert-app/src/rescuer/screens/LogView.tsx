@@ -26,6 +26,8 @@ import { situationColors, logTypeColors } from '../assets/displayConfig';
 import { colors } from '../../theme/colors';
 import { DISASTERS, DisasterKey } from '../../theme/disasters';
 import { sameSosCitizen } from '../../services/sosBeacon';
+import { useFontScale } from '../../context/FontScaleContext';
+import { scaleFont } from '../../theme/fontScale';
 
 export interface VictimItem {
   id: string;
@@ -178,6 +180,8 @@ export function LogView({
   onSubmitLog,
   unsentLogCount = 0,
 }: LogViewProps) {
+  const s = useLogStyles();
+  const { scale } = useFontScale();
   const [mode, setMode] = useState<Mode>('victim');
 
   // Casualty state
@@ -382,7 +386,13 @@ export function LogView({
               style={[s.disasterIcon, { tintColor: active ? colors.textOnPrimary : d.color }]}
               accessibilityIgnoresInvertColors
             />
-            <Text style={[s.disasterChipText, active && { color: colors.textOnPrimary }]}>{name}</Text>
+            <Text
+              style={[s.disasterChipText, active && { color: colors.textOnPrimary }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {name}
+            </Text>
           </TouchableOpacity>
         );
       })}
@@ -463,10 +473,16 @@ export function LogView({
                 <Icon size={20} color={active ? colors.textOnPrimary : c.bg} strokeWidth={2.4} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[s.conditionLabel, active && { color: colors.textOnPrimary }]} numberOfLines={1}>
+                <Text
+                  style={[s.conditionLabel, active && { color: colors.textOnPrimary }]}
+                  numberOfLines={scale > 1 ? 2 : 1}
+                >
                   {label}
                 </Text>
-                <Text style={[s.conditionHint, active && { color: 'rgba(255,255,255,0.85)' }]} numberOfLines={1}>
+                <Text
+                  style={[s.conditionHint, active && { color: 'rgba(255,255,255,0.85)' }]}
+                  numberOfLines={scale > 1 ? 2 : 1}
+                >
                   {hint}
                 </Text>
               </View>
@@ -692,6 +708,7 @@ export function LogView({
 }
 
 function StepLabel({ n, title, optional }: { n: number; title: string; optional?: boolean }) {
+  const s = useLogStyles();
   return (
     <View style={s.stepLabel}>
       <View style={s.stepNum}>
@@ -714,6 +731,7 @@ function SubmitButton({
   disabled: boolean;
   color: string;
 }) {
+  const s = useLogStyles();
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -729,234 +747,258 @@ function SubmitButton({
   );
 }
 
-const s = StyleSheet.create({
-  container: { flexDirection: 'column', gap: 12 },
+// One StyleSheet per text size (there are only four).
+const logStylesCache = new Map<number, ReturnType<typeof buildLogStyles>>();
 
-  statusRow: { flexDirection: 'row', gap: 8 },
-  statusPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    minHeight: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-  },
-  pillOk: { backgroundColor: colors.successLight, borderColor: tint(colors.success, 0.3) },
-  pillWarn: { backgroundColor: colors.warningLight, borderColor: tint(colors.warning, 0.3) },
-  statusText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
-  statusHelp: { fontSize: 12, color: colors.warningText, marginTop: -4, paddingHorizontal: 4 },
+function createLogStyles(scale: number) {
+  let found = logStylesCache.get(scale);
+  if (!found) {
+    found = buildLogStyles(scale);
+    logStylesCache.set(scale, found);
+  }
+  return found;
+}
 
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  segment: { flexDirection: 'row', backgroundColor: colors.inactiveBg, borderRadius: 12, padding: 4, gap: 4 },
-  segmentBtn: {
-    flex: 1,
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderRadius: 9,
-  },
-  segmentBtnActive: {
-    backgroundColor: colors.surface,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  segmentText: { fontSize: 13, fontWeight: '700', color: colors.textSecondary },
-  segmentTextActive: { color: colors.primary },
-  cardIntro: { fontSize: 13, color: colors.textSecondary, marginTop: 12, marginBottom: 4, lineHeight: 18 },
+/** The Log tab styles at the current Text size setting. */
+function useLogStyles() {
+  const { scale } = useFontScale();
+  return useMemo(() => createLogStyles(scale), [scale]);
+}
 
-  stepLabel: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16, marginBottom: 8 },
-  stepNum: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.textPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNumText: { color: colors.textOnPrimary, fontSize: 12, fontWeight: '800' },
-  stepTitle: { fontSize: 14, fontWeight: '800', color: colors.textPrimary },
-  optional: { fontSize: 12, color: colors.textMuted, fontWeight: '600' },
+function buildLogStyles(scale: number) {
+  const f = (size: number) => scaleFont(size, scale);
+  return StyleSheet.create({
+    container: { flexDirection: 'column', gap: 12 },
 
-  input: {
-    backgroundColor: colors.background,
-    color: colors.textPrimary,
-    paddingHorizontal: 14,
-    minHeight: 50,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    fontSize: 16,
-  },
-  notes: { minHeight: 80, paddingTop: 12, textAlignVertical: 'top' },
-  helper: { fontSize: 12, color: colors.textSecondary, marginTop: 6, fontWeight: '600' },
+    statusRow: { flexDirection: 'row', gap: 8 },
+    statusPill: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      minHeight: 36,
+      borderRadius: 18,
+      borderWidth: 1,
+    },
+    pillOk: { backgroundColor: colors.successLight, borderColor: tint(colors.success, 0.3) },
+    pillWarn: { backgroundColor: colors.warningLight, borderColor: tint(colors.warning, 0.3) },
+    statusText: { fontSize: f(12), fontWeight: '700', flexShrink: 1 },
+    statusHelp: { fontSize: f(12), color: colors.warningText, marginTop: -4, paddingHorizontal: 4 },
 
-  quickRow: { gap: 8, paddingTop: 10, paddingRight: 8 },
-  quickChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    minHeight: 40,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    maxWidth: 160,
-  },
-  quickChipText: { fontSize: 13, fontWeight: '700', color: colors.textPrimary, flexShrink: 1 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 16,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.05,
+      shadowRadius: 3,
+      elevation: 1,
+    },
+    segment: { flexDirection: 'row', backgroundColor: colors.inactiveBg, borderRadius: 12, padding: 4, gap: 4 },
+    segmentBtn: {
+      flex: 1,
+      minHeight: 44,
+      paddingHorizontal: 6,
+      paddingVertical: 4,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 9,
+    },
+    segmentBtnActive: {
+      backgroundColor: colors.surface,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.1,
+      shadowRadius: 2,
+      elevation: 2,
+    },
+    segmentText: { flexShrink: 1, textAlign: 'center', fontSize: f(13), fontWeight: '700', color: colors.textSecondary },
+    segmentTextActive: { color: colors.primary },
+    cardIntro: { fontSize: f(13), color: colors.textSecondary, marginTop: 12, marginBottom: 4, lineHeight: f(18) },
 
-  conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  conditionTile: {
-    flexBasis: '48%',
-    flexGrow: 1,
-    minHeight: 64,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    backgroundColor: colors.surface,
-  },
-  conditionIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  conditionLabel: { fontSize: 14, fontWeight: '800', color: colors.textPrimary },
-  conditionHint: { fontSize: 11, color: colors.textSecondary, marginTop: 1 },
+    stepLabel: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16, marginBottom: 8 },
+    stepNum: {
+      minWidth: 22,
+      minHeight: 22,
+      paddingHorizontal: 4,
+      borderRadius: 11,
+      backgroundColor: colors.textPrimary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepNumText: { color: colors.textOnPrimary, fontSize: f(12), fontWeight: '800' },
+    stepTitle: { flexShrink: 1, fontSize: f(14), fontWeight: '800', color: colors.textPrimary },
+    optional: { fontSize: f(12), color: colors.textMuted, fontWeight: '600' },
 
-  chipRow: { flexDirection: 'row', gap: 8 },
-  disasterChip: {
-    flex: 1,
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 6,
-  },
-  disasterIcon: { width: 18, height: 18, resizeMode: 'contain' },
-  disasterChipText: { fontSize: 13, fontWeight: '700', color: colors.textPrimary },
+    input: {
+      backgroundColor: colors.background,
+      color: colors.textPrimary,
+      paddingHorizontal: 14,
+      minHeight: 50,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      fontSize: f(16),
+    },
+    notes: { minHeight: 80, paddingTop: 12, textAlignVertical: 'top' },
+    helper: { fontSize: f(12), color: colors.textSecondary, marginTop: 6, fontWeight: '600' },
 
-  gpsNote: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 14,
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: colors.successLight,
-  },
-  gpsNoteWarn: { backgroundColor: colors.warningLight },
-  gpsNoteText: { flex: 1, fontSize: 12, color: colors.successText, fontWeight: '600', lineHeight: 16 },
+    quickRow: { gap: 8, paddingTop: 10, paddingRight: 8 },
+    quickChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      minHeight: 40,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      maxWidth: 160,
+    },
+    quickChipText: { fontSize: f(13), fontWeight: '700', color: colors.textPrimary, flexShrink: 1 },
+    dot: { width: 10, height: 10, borderRadius: 5 },
 
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  stepperBtn: {
-    width: 56,
-    height: 56,
-    borderRadius: 14,
-    backgroundColor: colors.inactiveBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperInput: {
-    flex: 1,
-    height: 56,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-    textAlign: 'center',
-    fontSize: 26,
-    fontWeight: '800',
-    color: colors.textPrimary,
-  },
+    conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    conditionTile: {
+      flexBasis: '48%',
+      flexGrow: 1,
+      minHeight: 64,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 10,
+      borderRadius: 14,
+      borderWidth: 1.5,
+      backgroundColor: colors.surface,
+    },
+    conditionIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    conditionLabel: { fontSize: f(14), fontWeight: '800', color: colors.textPrimary },
+    conditionHint: { fontSize: f(11), color: colors.textSecondary, marginTop: 1 },
 
-  submit: {
-    marginTop: 16,
-    minHeight: 54,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  submitText: { color: colors.textOnPrimary, fontSize: 15, fontWeight: '800', letterSpacing: 0.3 },
+    chipRow: { flexDirection: 'row', gap: 8 },
+    disasterChip: {
+      flex: 1,
+      minHeight: 48,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      paddingHorizontal: 6,
+    },
+    disasterIcon: { width: 18, height: 18, resizeMode: 'contain' },
+    disasterChipText: { flexShrink: 1, fontSize: f(13), fontWeight: '700', color: colors.textPrimary },
 
-  historyHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  historyTitle: { fontSize: 16, fontWeight: '800', color: colors.textPrimary },
-  historyCount: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.textSecondary,
-    backgroundColor: colors.inactiveBg,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
-  filterRow: { gap: 8, paddingRight: 8 },
-  filterChip: {
-    minHeight: 36,
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    justifyContent: 'center',
-  },
-  filterChipActive: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
-  filterText: { fontSize: 13, fontWeight: '700', color: colors.textSecondary },
-  filterTextActive: { color: colors.textOnPrimary },
+    gpsNote: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      marginTop: 14,
+      padding: 10,
+      borderRadius: 10,
+      backgroundColor: colors.successLight,
+    },
+    gpsNoteWarn: { backgroundColor: colors.warningLight },
+    gpsNoteText: { flex: 1, fontSize: f(12), color: colors.successText, fontWeight: '600', lineHeight: f(16) },
 
-  list: { gap: 8 },
-  empty: {
-    alignItems: 'center',
-    padding: 24,
-    gap: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  emptyTitle: { fontSize: 14, fontWeight: '800', color: colors.textPrimary },
-  emptyText: { fontSize: 12, color: colors.textSecondary, textAlign: 'center', lineHeight: 17 },
-  logCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 12,
-    paddingLeft: 16,
-    overflow: 'hidden',
-  },
-  logAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
-  logIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  logHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 },
-  logType: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  logTime: { fontSize: 11, color: colors.textMuted },
-  logMessage: { fontSize: 13, color: colors.textPrimary, lineHeight: 19 },
-});
+    stepper: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    stepperBtn: {
+      width: 56,
+      minHeight: 56,
+      borderRadius: 14,
+      backgroundColor: colors.inactiveBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperInput: {
+      flex: 1,
+      minHeight: 56,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      textAlign: 'center',
+      fontSize: f(26),
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+
+    submit: {
+      marginTop: 16,
+      minHeight: 54,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+    },
+    submitText: { color: colors.textOnPrimary, fontSize: f(15), fontWeight: '800', letterSpacing: 0.3 },
+
+    historyHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+    historyTitle: { fontSize: f(16), fontWeight: '800', color: colors.textPrimary },
+    historyCount: {
+      fontSize: f(12),
+      fontWeight: '700',
+      color: colors.textSecondary,
+      backgroundColor: colors.inactiveBg,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 10,
+      overflow: 'hidden',
+    },
+    filterRow: { gap: 8, paddingRight: 8 },
+    filterChip: {
+      minHeight: 36,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+    },
+    filterChipActive: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
+    filterText: { fontSize: f(13), fontWeight: '700', color: colors.textSecondary },
+    filterTextActive: { color: colors.textOnPrimary },
+
+    list: { gap: 8 },
+    empty: {
+      alignItems: 'center',
+      padding: 24,
+      gap: 6,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    emptyTitle: { fontSize: f(14), fontWeight: '800', color: colors.textPrimary },
+    emptyText: { fontSize: f(12), color: colors.textSecondary, textAlign: 'center', lineHeight: f(17) },
+    logCard: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 10,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 12,
+      paddingLeft: 16,
+      overflow: 'hidden',
+    },
+    logAccent: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
+    logIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    logHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 3 },
+    logType: { flexShrink: 1, fontSize: f(11), fontWeight: '800', letterSpacing: 0.5 },
+    logTime: { fontSize: f(11), color: colors.textMuted },
+    logMessage: { fontSize: f(13), color: colors.textPrimary, lineHeight: f(19) },
+  });
+}

@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { CircleHelp, HeartPulse, ShieldCheck, TriangleAlert } from 'lucide-react-native';
-import { styles } from '../theme/styles';
+import { useRescuerStyles } from '../theme/styles';
+import { useFontScale } from '../../context/FontScaleContext';
+import { scaleFont } from '../../theme/fontScale';
 
 type StatusKey = 'safe' | 'injured' | 'trapped' | 'lost or unable to move';
 
@@ -32,6 +34,9 @@ export function VictimStatusModal({
   onClose: () => void;
 }) {
   const [confirmSafe, setConfirmSafe] = useState(false);
+  const styles = useRescuerStyles();
+  const { scale } = useFontScale();
+  const s = useMemo(() => createLocalStyles(scale), [scale]);
   const options = isSos ? OPTIONS.slice(0, 3) : OPTIONS;
 
   if (confirmSafe) {
@@ -97,41 +102,48 @@ export function VictimStatusModal({
   );
 }
 
-const s = StyleSheet.create({
-  tile: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 64,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 2,
-    marginBottom: 10,
-  },
-  tileLabel: { fontSize: 16, fontWeight: '800' },
-  tileHint: { fontSize: 12, marginTop: 2 },
-  cancelLink: { alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 16, marginTop: 2 },
-  cancelText: { fontSize: 14, fontWeight: '600', color: '#6b7280', textDecorationLine: 'underline' },
-  confirmRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  backBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backText: { fontSize: 14, fontWeight: '600', color: '#374151' },
-  closeSosBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#15803d',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeSosText: { fontSize: 14, fontWeight: '700', color: '#ffffff' },
-});
+function createLocalStyles(scale: number) {
+  const f = (size: number) => scaleFont(size, scale);
+  return StyleSheet.create({
+    tile: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      minHeight: 64,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 2,
+      marginBottom: 10,
+    },
+    tileLabel: { fontSize: f(16), fontWeight: '800' },
+    tileHint: { fontSize: f(12), marginTop: 2 },
+    cancelLink: { alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 16, marginTop: 2 },
+    cancelText: { fontSize: f(14), fontWeight: '600', color: '#6b7280', textDecorationLine: 'underline' },
+    confirmRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
+    backBtn: {
+      flex: 1,
+      minHeight: 44,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: '#d1d5db',
+      backgroundColor: '#ffffff',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    backText: { fontSize: f(14), fontWeight: '600', color: '#374151' },
+    closeSosBtn: {
+      flex: 1,
+      minHeight: 44,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      backgroundColor: '#15803d',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    closeSosText: { fontSize: f(14), fontWeight: '700', color: '#ffffff', textAlign: 'center' },
+  });
+}

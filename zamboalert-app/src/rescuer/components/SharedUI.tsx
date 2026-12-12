@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Text, View, Animated, Platform, StyleSheet } from "react-native";
+import { Text, TextProps, View, Animated, Platform, StyleSheet } from "react-native";
 
 const styles = StyleSheet.create({
   monoText: {
@@ -25,8 +25,16 @@ const styles = StyleSheet.create({
   },
 });
 
-export function Mono({ children, style }: { children: React.ReactNode; style?: any }) {
-  return <Text style={[styles.monoText, style]}>{children}</Text>;
+export function Mono({
+  children,
+  style,
+  ...rest
+}: { children: React.ReactNode; style?: any } & Omit<TextProps, 'style' | 'children'>) {
+  return (
+    <Text {...rest} style={[styles.monoText, style]}>
+      {children}
+    </Text>
+  );
 }
 
 export function PulsingDot({ color }: { color: string }) {

@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Platform, Animated, Image } from 'react-native';
 import { WebView } from 'react-native-webview';
 import Svg, { Line, Rect, G } from 'react-native-svg';
 import { Navigation, MapPin, X, Layers, LifeBuoy, AlertTriangle } from 'lucide-react-native';
 import { Mono, PulsingDot } from './SharedUI';
 import { situationColors } from '../assets/displayConfig';
-import { styles } from '../theme/styles';
+import { useRescuerStyles } from '../theme/styles';
+import { useFontScale } from '../../context/FontScaleContext';
+import { scaleFont } from '../../theme/fontScale';
 import type { PodTelemetry } from '../services/telemetry';
 import type { RescuerCoords } from '../services/rescuerLocation';
 import type { SosRouteView } from '../utils/useSosRoute';
@@ -898,6 +900,11 @@ export function MapView({
   rescuerEmergency: "trapped" | "injured" | null;
   onUpdateRescuerEmergency: (status: "trapped" | "injured" | null) => void;
 }) {
+  // React Native text around the map follows the Text size setting; the
+  // Leaflet page inside the WebView (marker labels) does not.
+  const styles = useRescuerStyles();
+  const { scale } = useFontScale();
+  const localStyles = useMemo(() => createLocalStyles(scale), [scale]);
   const gridCells = 12;
   const [mapLayout, setMapLayout] = useState({ width: 0, height: 0 });
   const [showSosModal, setShowSosModal] = useState(false);
@@ -1159,7 +1166,7 @@ export function MapView({
     <View style={[styles.viewContainer, localStyles.fill]}>
       <View style={[styles.mapCard, localStyles.mapCardFull]}>
         <View style={styles.mapHeader}>
-          <View style={styles.row}>
+          <View style={[styles.row, localStyles.shrink]}>
             {mapType === 'leaflet' ? (
               <MapPin size={14} color="#dc2626" style={{ marginRight: 6 }} />
             ) : (
@@ -1437,7 +1444,7 @@ export function MapView({
                   backgroundColor: 'rgba(255,255,255,0.92)',
                 }}
               >
-                <Text style={{ color: '#4b5563', fontSize: 12 }}>
+                <Text style={{ color: '#4b5563', fontSize: scaleFont(12, scale) }}>
                   No GPS-based SOS locations received.
                 </Text>
               </View>
@@ -1512,8 +1519,8 @@ export function MapView({
         {!isLeaflet && selectedV && (
         <View style={[styles.navPanel, localStyles.navPanelOverlay]}>
           <View style={styles.navPanelHeader}>
-            <View>
-              <View style={styles.row}>
+            <View style={localStyles.shrink}>
+              <View style={[styles.row, { flexWrap: 'wrap' }]}>
                 <View
                   style={[
                     styles.navStatusDot,
@@ -1599,7 +1606,7 @@ export function MapView({
       {showSosModal && (
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 16 }}>
               <Text style={styles.modalTitle}>Rescuer Emergency (SOS)</Text>
               <TouchableOpacity onPress={() => setShowSosModal(false)}>
                 <X size={20} color="#6b7280" />
@@ -1704,118 +1711,127 @@ export function MapView({
   );
 }
 
-const localStyles = StyleSheet.create({
-  fill: {
-    flex: 1,
-  },
-  // Selected SOS card (GPS map)
-  navTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  navTargetName: {
-    flexShrink: 1,
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: '#000000',
-  },
-  navChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 9999,
-  },
-  navChipText: {
-    fontSize: 10,
-    fontWeight: 'bold',
-    letterSpacing: 0.4,
-  },
-  cardDistance: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#dc2626',
-    marginTop: 6,
-  },
-  navModeText: {
-    fontSize: 11,
-    color: '#6b7280',
-    marginTop: 4,
-  },
-  navStopBtn: {
-    flex: 1,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#ffffff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navStopText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  // Full-bleed map: fills the tab area instead of sitting in a card.
-  mapCardFull: {
-    flex: 1,
-    borderRadius: 0,
-    borderWidth: 0,
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  mapBodyFill: {
-    flex: 1,
-    height: undefined,
-  },
-  legendOverlay: {
-    position: 'absolute',
-    left: 12,
-    bottom: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    gap: 12,
-    borderTopWidth: 0,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-  },
-  navPanelOverlay: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 12,
-    zIndex: 50,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  toggleContainer: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.06)',
-    borderRadius: 8,
-    padding: 2,
-  },
-  toggleButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  toggleButtonActive: {
-    backgroundColor: '#ffffff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 1,
-    elevation: 1,
-  },
-  toggleText: {
-    fontFamily: 'Inter_600SemiBold',
-    fontSize: 10,
-    color: '#4b5563',
-  },
-  toggleTextActive: {
-    color: '#111827',
-  },
-});
+function createLocalStyles(scale: number) {
+  const f = (size: number) => scaleFont(size, scale);
+  return StyleSheet.create({
+    fill: {
+      flex: 1,
+    },
+    shrink: {
+      flexShrink: 1,
+    },
+    // Selected SOS card (GPS map)
+    navTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    navTargetName: {
+      flexShrink: 1,
+      fontSize: f(15),
+      fontWeight: 'bold',
+      color: '#000000',
+    },
+    navChip: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 9999,
+    },
+    navChipText: {
+      fontSize: f(10),
+      fontWeight: 'bold',
+      letterSpacing: 0.4,
+    },
+    cardDistance: {
+      fontSize: f(12),
+      fontWeight: 'bold',
+      color: '#dc2626',
+      marginTop: 6,
+    },
+    navModeText: {
+      fontSize: f(11),
+      color: '#6b7280',
+      marginTop: 4,
+    },
+    navStopBtn: {
+      flex: 1,
+      minHeight: 40,
+      paddingVertical: 6,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: '#d1d5db',
+      backgroundColor: '#ffffff',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    navStopText: {
+      fontSize: f(12),
+      fontWeight: '600',
+      color: '#374151',
+      textAlign: 'center',
+    },
+    // Full-bleed map: fills the tab area instead of sitting in a card.
+    mapCardFull: {
+      flex: 1,
+      borderRadius: 0,
+      borderWidth: 0,
+      shadowOpacity: 0,
+      elevation: 0,
+    },
+    mapBodyFill: {
+      flex: 1,
+      height: undefined,
+    },
+    legendOverlay: {
+      position: 'absolute',
+      left: 12,
+      bottom: 12,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      gap: 12,
+      borderTopWidth: 0,
+      borderRadius: 8,
+      backgroundColor: 'rgba(255,255,255,0.92)',
+    },
+    navPanelOverlay: {
+      position: 'absolute',
+      left: 12,
+      right: 12,
+      bottom: 12,
+      zIndex: 50,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 8,
+      elevation: 6,
+    },
+    toggleContainer: {
+      flexDirection: 'row',
+      backgroundColor: 'rgba(0,0,0,0.06)',
+      borderRadius: 8,
+      padding: 2,
+    },
+    toggleButton: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 6,
+    },
+    toggleButtonActive: {
+      backgroundColor: '#ffffff',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.1,
+      shadowRadius: 1,
+      elevation: 1,
+    },
+    toggleText: {
+      fontFamily: 'Inter_600SemiBold',
+      fontSize: f(10),
+      color: '#4b5563',
+    },
+    toggleTextActive: {
+      color: '#111827',
+    },
+  });
+}
