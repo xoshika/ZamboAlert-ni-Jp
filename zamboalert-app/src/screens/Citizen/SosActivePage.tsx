@@ -5,7 +5,7 @@
 // button asks before it cancels the SOS.
 import React from 'react';
 import {
-  Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View,
+  Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import type { ImageSourcePropType } from 'react-native';
 import * as Haptics from 'expo-haptics';
@@ -18,6 +18,7 @@ import SosCircle from '../../components/SosCircle';
 import SosStatusBanner from '../../components/SosStatusBanner';
 import SosDetailsCard from '../../components/SosDetailsCard';
 import DeviceWarningBanner from '../../components/DeviceWarningBanner';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { useAppState } from '../../context/AppStateContext';
 import { helpStage, stageSummary } from '../../services/helpProgress';
 
@@ -67,18 +68,16 @@ export default function SosActivePage({ label, color, image, onShowMap }: Props)
   const help = helpStage(sosServerStatus, coords, sosRescuerPosition);
   const helpDetail = help.stage ? stageSummary(help.stage, null) : undefined;
 
+  const [askingCancel, setAskingCancel] = React.useState(false);
+
   function askCancel() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-    Alert.alert('Cancel your SOS?', 'Rescuers will stop looking for you.', [
-      { text: 'Keep SOS on', style: 'cancel' },
-      {
-        text: 'Cancel SOS',
-        style: 'destructive',
-        onPress: () => {
-          if (shownRef.current) void stopBeacon();
-        },
-      },
-    ]);
+    setAskingCancel(true);
+  }
+
+  function confirmCancel() {
+    setAskingCancel(false);
+    if (shownRef.current) void stopBeacon();
   }
 
   return (
@@ -124,6 +123,17 @@ export default function SosActivePage({ label, color, image, onShowMap }: Props)
           <SosDetailsCard disasterType={disasterType} details={sosDetails} onSend={sendSosDetails} />
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <ConfirmDialog
+        visible={askingCancel}
+        icon="alert-circle-outline"
+        title="Cancel your SOS?"
+        message="Rescuers will stop looking for you."
+        confirmLabel="Cancel SOS"
+        cancelLabel="Keep SOS on"
+        onConfirm={confirmCancel}
+        onCancel={() => setAskingCancel(false)}
+      />
     </View>
   );
 }

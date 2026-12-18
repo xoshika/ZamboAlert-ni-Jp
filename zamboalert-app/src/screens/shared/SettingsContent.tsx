@@ -14,7 +14,6 @@ import {
   Pressable,
   Image,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -31,6 +30,7 @@ import { createProfileApi, preparePhoto, type ProfileApi, type ProfileRole } fro
 import { isOfflineToken } from '../../services/profilePaths';
 import { turnOnNotifications, useNotificationStatus } from '../../services/devicePermissions';
 import PhotoOptionsModal, { type PhotoOption } from './PhotoOptionsModal';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import {
   NAME_MAX,
   checkProfileDraft,
@@ -109,11 +109,12 @@ export default function SettingsContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.token, api]);
 
-  function confirmLogout() {
-    Alert.alert('Log out?', 'You will need your email and password to sign in again.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Log out', style: 'destructive', onPress: () => (onLogout ? onLogout() : logout()) },
-    ]);
+  const [askingLogout, setAskingLogout] = useState(false);
+
+  function doLogout() {
+    setAskingLogout(false);
+    if (onLogout) onLogout();
+    else logout();
   }
 
   if (!user || !session) return null;
@@ -151,15 +152,26 @@ export default function SettingsContent({
 
       <View style={styles.footer}>
         <Pressable
-          onPress={confirmLogout}
+          onPress={() => setAskingLogout(true)}
           style={({ pressed }) => [styles.logout, pressed && { backgroundColor: colors.primaryLight }]}
           accessibilityRole="button"
         >
-          <Ionicons name="log-out-outline" size={18} color={colors.primary} />
+          <Ionicons name="log-out-outline" size={20} color={colors.primary} />
           <Text style={styles.logoutLabel}>Log out</Text>
         </Pressable>
         <Text style={[styles.meta, styles.version]}>{ROLE_TEXT[role].footer}</Text>
       </View>
+
+      <ConfirmDialog
+        visible={askingLogout}
+        icon="log-out-outline"
+        title="Log out?"
+        message="You will need your email and password to sign in again."
+        confirmLabel="Log out"
+        cancelLabel="Stay signed in"
+        onConfirm={doLogout}
+        onCancel={() => setAskingLogout(false)}
+      />
     </ScrollView>
   );
 }
@@ -821,10 +833,11 @@ function createStyles(scale: number) {
       justifyContent: 'center',
       gap: 8,
       alignSelf: 'stretch',
+      minHeight: 52,
       paddingVertical: 15,
       borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
+      borderWidth: 1.5,
+      borderColor: colors.primary,
       backgroundColor: colors.surface,
     },
     logoutLabel: { fontFamily: fontFamily.semibold, fontSize: scaleFont(16, scale), color: colors.primary },
