@@ -112,7 +112,7 @@ export function DashboardSidebar({
                     {!isSidebarCollapsed && badgeCount > 0 && (
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-black whitespace-nowrap ${
-                          isActive ? `bg-white ${amber ? "text-amber-700" : "text-red-700"}` : `${badgeColor} animate-pulse`
+                          isActive ? `bg-white ${green ? "text-green-700" : "text-red-700"}` : `${badgeColor} animate-pulse`
                         }`}
                       >
                         {badgeCount}
